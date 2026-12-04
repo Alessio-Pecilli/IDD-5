@@ -1,6 +1,7 @@
 target/
-data/
-index/
+/data/
+/index/
+/lucene-index/
 *.tar.gz
 *.json.gz
 .idea/
