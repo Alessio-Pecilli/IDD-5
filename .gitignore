@@ -1,0 +1,10 @@
+target/
+data/
+index/
+*.tar.gz
+*.json.gz
+.idea/
+*.iml
+.vscode/
+.DS_Store
+__pycache__/
