@@ -4,6 +4,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 import java.io.BufferedInputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -47,5 +48,16 @@ public final class InputStreams {
             in.close();
             throw e;
         }
+    }
+
+    /** @return un'azione che chiude la risorsa convertendo l'eventuale errore in eccezione unchecked */
+    public static Runnable closer(Closeable resource) {
+        return () -> {
+            try {
+                resource.close();
+            } catch (IOException e) {
+                throw TableSource.unchecked(e);
+            }
+        };
     }
 }

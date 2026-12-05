@@ -47,13 +47,7 @@ public final class WikiTablesJsonSource implements TableSource {
         return reader.lines()
                 .filter(line -> !line.isBlank())
                 .map(WikiTablesJsonSource::parseLine)
-                .onClose(() -> {
-                    try {
-                        reader.close();
-                    } catch (IOException e) {
-                        throw TableSource.unchecked(e);
-                    }
-                });
+                .onClose(InputStreams.closer(reader));
     }
 
     /** Effettua il parsing di una singola riga JSON. */
@@ -88,12 +82,11 @@ public final class WikiTablesJsonSource implements TableSource {
         for (JsonNode cell : cells) {
             int r = cell.path("Coordinates").path("row").asInt(0);
             int c = cell.path("Coordinates").path("column").asInt(0);
-            if (r < 0 || c < 0) {
-                continue;
+            if (r >= 0 && c >= 0) {
+                text[r][c] = cell.path("cleanedText").asText("");
+                present[r] = true;
+                allHeader[r] &= cell.path("isHeader").asBoolean(false);
             }
-            text[r][c] = cell.path("cleanedText").asText("");
-            present[r] = true;
-            allHeader[r] &= cell.path("isHeader").asBoolean(false);
         }
 
         List<Set<String>> headers = new ArrayList<>();
