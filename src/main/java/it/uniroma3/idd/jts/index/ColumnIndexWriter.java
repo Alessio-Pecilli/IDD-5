@@ -98,14 +98,23 @@ public final class ColumnIndexWriter implements Closeable {
     public int addTable(Table table) throws IOException {
         List<Document> docs = new ArrayList<>();
         for (Column column : table.columns()) {
-            Set<String> tokens = column.tokens(normalizer);
-            tokens.removeIf(t -> t.length() > MAX_TOKEN_LENGTH);
+            Set<String> tokens = indexableTokens(column, normalizer);
             if (tokens.size() >= minDistinctValues) {
                 docs.add(toDocument(table, column, tokens));
             }
         }
         writer.updateDocuments(new Term(IndexFields.TABLE, table.id()), docs);
         return docs.size();
+    }
+
+    /**
+     * Token di una colonna che finiscono nell'indice: valori distinti normalizzati non nulli,
+     * esclusi quelli più lunghi di {@link #MAX_TOKEN_LENGTH}.
+     */
+    public static Set<String> indexableTokens(Column column, ValueNormalizer normalizer) {
+        Set<String> tokens = column.tokens(normalizer);
+        tokens.removeIf(t -> t.length() > MAX_TOKEN_LENGTH);
+        return tokens;
     }
 
     /**
