@@ -21,18 +21,13 @@ import java.util.stream.Stream;
 /**
  * Lettore del dataset "tables" del progetto Mentor (una tabella JSON per riga, esportata
  * da MongoDB). Ricostruisce la griglia della tabella dalle coordinate delle celle.
- *
- * <p>Regole di ricostruzione:</p>
- * <ul>
- *   <li>una riga è di <b>intestazione</b> se tutte le sue celle hanno {@code isHeader=true};</li>
- *   <li>l'intestazione di una colonna è l'unione (senza duplicati, separata da {@code " / "})
- *       dei testi delle righe di intestazione;</li>
- *   <li>tutte le altre righe sono righe <b>dati</b>; una cella mancante vale {@code null}.</li>
- * </ul>
  */
 public final class WikiTablesJsonSource implements TableSource {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private record Grid(String[][] text, boolean[] present, boolean[] allHeader, int cols) {
+    }
 
     private final Path path;
 
@@ -61,12 +56,24 @@ public final class WikiTablesJsonSource implements TableSource {
 
     /** Converte un nodo JSON del dataset in una {@link Table}. */
     public static Table parse(JsonNode node) {
-        String id = node.path("id").asText("");
-        if (id.isEmpty()) {
-            id = node.path("_id").path("$oid").asText("");
+        String id = extractId(node);
+        Grid grid = buildGrid(node);
+        List<Set<String>> headers = new ArrayList<>(grid.cols());
+        List<List<String>> values = new ArrayList<>(grid.cols());
+        for (int c = 0; c < grid.cols(); c++) {
+            headers.add(new LinkedHashSet<>());
+            values.add(new ArrayList<>());
         }
-        String context = node.path("referenceContext").asText("");
+        int dataRows = collectRows(grid, headers, values);
+        return new Table(id, node.path("referenceContext").asText(""), dataRows, buildColumns(id, headers, values));
+    }
 
+    private static String extractId(JsonNode node) {
+        String id = node.path("id").asText("");
+        return id.isEmpty() ? node.path("_id").path("$oid").asText("") : id;
+    }
+
+    private static Grid buildGrid(JsonNode node) {
         JsonNode cells = node.path("cells");
         int rows = node.path("maxDimensions").path("row").asInt(-1) + 1;
         int cols = node.path("maxDimensions").path("column").asInt(-1) + 1;
@@ -74,7 +81,6 @@ public final class WikiTablesJsonSource implements TableSource {
             rows = Math.max(rows, cell.path("Coordinates").path("row").asInt(0) + 1);
             cols = Math.max(cols, cell.path("Coordinates").path("column").asInt(0) + 1);
         }
-
         String[][] text = new String[rows][cols];
         boolean[] present = new boolean[rows];
         boolean[] allHeader = new boolean[rows];
@@ -88,36 +94,37 @@ public final class WikiTablesJsonSource implements TableSource {
                 allHeader[r] &= cell.path("isHeader").asBoolean(false);
             }
         }
+        return new Grid(text, present, allHeader, cols);
+    }
 
-        List<Set<String>> headers = new ArrayList<>();
-        List<List<String>> values = new ArrayList<>();
-        for (int c = 0; c < cols; c++) {
-            headers.add(new LinkedHashSet<>());
-            values.add(new ArrayList<>());
-        }
+    private static int collectRows(Grid grid, List<Set<String>> headers, List<List<String>> values) {
         int dataRows = 0;
-        for (int r = 0; r < rows; r++) {
-            if (!present[r]) {
+        for (int r = 0; r < grid.text().length; r++) {
+            if (!grid.present()[r]) {
                 continue;
             }
-            for (int c = 0; c < cols; c++) {
-                if (allHeader[r]) {
-                    if (text[r][c] != null && !text[r][c].isBlank()) {
-                        headers.get(c).add(text[r][c].strip());
+            for (int c = 0; c < grid.cols(); c++) {
+                String cellText = grid.text()[r][c];
+                if (grid.allHeader()[r]) {
+                    if (cellText != null && !cellText.isBlank()) {
+                        headers.get(c).add(cellText.strip());
                     }
                 } else {
-                    values.get(c).add(text[r][c]);
+                    values.get(c).add(cellText);
                 }
             }
-            if (!allHeader[r]) {
+            if (!grid.allHeader()[r]) {
                 dataRows++;
             }
         }
+        return dataRows;
+    }
 
-        List<Column> columns = new ArrayList<>(cols);
-        for (int c = 0; c < cols; c++) {
+    private static List<Column> buildColumns(String id, List<Set<String>> headers, List<List<String>> values) {
+        List<Column> columns = new ArrayList<>(headers.size());
+        for (int c = 0; c < headers.size(); c++) {
             columns.add(new Column(id, c, String.join(" / ", headers.get(c)), values.get(c)));
         }
-        return new Table(id, context, dataRows, columns);
+        return columns;
     }
 }
