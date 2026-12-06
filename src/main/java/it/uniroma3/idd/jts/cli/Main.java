@@ -236,11 +236,7 @@ public final class Main {
     }
 
     static Algorithm algorithm(String name) {
-        return switch (name.toLowerCase(Locale.ROOT)) {
-            case "mergelist", "merge-list", "ml" -> Algorithm.MERGE_LIST;
-            case "lucene" -> Algorithm.LUCENE;
-            default -> throw new IllegalArgumentException("Algoritmo sconosciuto: " + name);
-        };
+        return Algorithm.parse(name);
     }
 
     private void print(SearchResult r) {

@@ -21,37 +21,37 @@ import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
 /**
  * Algoritmo <b>MergeList</b> per la top-k overlap set similarity search, implementato
  * direttamente sulle strutture di basso livello di Apache Lucene.
- *
- * <ol>
- *   <li>si inizializza la mappa {@code set2count} (colonna → numero di token in comune);</li>
- *   <li>per ogni token della query si consulta il <b>dizionario</b> dei termini
- *       ({@link TermsEnum#seekExact(BytesRef)});</li>
- *   <li>se il token esiste si legge <b>l'intera posting list</b> ({@link PostingsEnum})
- *       incrementando il contatore di ogni colonna candidata;</li>
- *   <li>letti tutti i token, si ordinano i candidati per contatore e si restituiscono i primi k.</li>
- * </ol>
- *
- * <p>Costo: Σ<sub>x ∈ Q ∩ U</sub> L(f<sub>x</sub>), cioè la somma delle lunghezze delle posting
- * list dei token della query, più l'ordinamento dei candidati. L'ordinamento finale usa un
- * heap di dimensione k (O(n log k)); a parità di overlap vince il docId minore.</p>
- *
- * <p>{@code set2count} può essere una {@code HashMap} (versione letterale) o un array denso di
- * contatori riutilizzato tra le query ({@link Counts#ARRAY}, default): stessi risultati, ma senza
- * boxing né allocazioni per candidato. Se l'indice cambia va creato un nuovo searcher sul nuovo reader.</p>
  */
 public final class MergeListSearcher implements JoinSearcher {
 
-    /** Implementazione della mappa {@code set2count}. */
+    /** Strategia per la mappa {@code set2count}. */
     public enum Counts {
         /** Array denso di contatori riutilizzato tra le query (default, nessun boxing). */
-        ARRAY,
+        ARRAY("MergeList") {
+            @Override
+            Set2Count acquire(ThreadLocal<Set2Count.ArrayCounts> arrays) {
+                return arrays.get();
+            }
+        },
         /** {@code HashMap<Integer, int[]>}: la versione letterale dell'algoritmo. */
-        HASH_MAP
+        HASH_MAP("MergeList-HashMap") {
+            @Override
+            Set2Count acquire(ThreadLocal<Set2Count.ArrayCounts> arrays) {
+                return new Set2Count.HashMapCounts();
+            }
+        };
+
+        private final String searcherName;
+
+        Counts(String searcherName) {
+            this.searcherName = searcherName;
+        }
+
+        abstract Set2Count acquire(ThreadLocal<Set2Count.ArrayCounts> arrays);
     }
 
     private final IndexReader reader;
     private final Counts counts;
-    /** Un array di contatori per thread: il searcher è thread-safe e non rialloca a ogni query. */
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
 
     /** MergeList con {@code set2count} ad array denso. */
@@ -67,11 +67,7 @@ public final class MergeListSearcher implements JoinSearcher {
 
     @Override
     public String name() {
-        return counts == Counts.ARRAY ? "MergeList" : "MergeList-HashMap";
-    }
-
-    private Set2Count newCounts() {
-        return counts == Counts.ARRAY ? arrays.get() : new Set2Count.HashMapCounts();
+        return counts.searcherName;
     }
 
     @Override
@@ -79,43 +75,17 @@ public final class MergeListSearcher implements JoinSearcher {
         TopK.checkK(k);
         long start = System.nanoTime();
         Set<Integer> excluded = excludeTableId == null ? Set.of() : docsWithTerm(reader, IndexFields.TABLE, excludeTableId);
-
         List<LeafReaderContext> leaves = reader.leaves();
-        List<TermsEnum> dictionaries = new ArrayList<>(leaves.size());
-        for (LeafReaderContext leaf : leaves) {
-            // Terms.getTerms restituisce un dizionario vuoto se il segmento non ha il campo
-            dictionaries.add(Terms.getTerms(leaf.reader(), IndexFields.VALUES).iterator());
-        }
+        List<TermsEnum> dictionaries = dictionaries(leaves);
 
-        Set2Count set2count = newCounts();
+        Set2Count set2count = counts.acquire(arrays);
         int tokensFound = 0;
         long postingsRead = 0;
-        PostingsEnum postings = null;
         for (String token : queryTokens) {
-            BytesRef term = new BytesRef(token);
-            boolean exists = false;
-            for (int i = 0; i < leaves.size(); i++) {
-                TermsEnum dictionary = dictionaries.get(i);
-                if (!dictionary.seekExact(term)) {
-                    continue;
-                }
-                exists = true;
-                LeafReaderContext leaf = leaves.get(i);
-                Bits live = leaf.reader().getLiveDocs();
-                postings = dictionary.postings(postings, PostingsEnum.NONE);
-                for (int doc = postings.nextDoc(); doc != NO_MORE_DOCS; doc = postings.nextDoc()) {
-                    if (live != null && !live.get(doc)) {
-                        continue;
-                    }
-                    postingsRead++;
-                    int global = leaf.docBase + doc;
-                    if (!excluded.contains(global)) {
-                        set2count.increment(global);
-                    }
-                }
-            }
-            if (exists) {
+            long read = scanTerm(new BytesRef(token), leaves, dictionaries, excluded, set2count);
+            if (read >= 0) {
                 tokensFound++;
+                postingsRead += read;
             }
         }
 
@@ -128,6 +98,43 @@ public final class MergeListSearcher implements JoinSearcher {
         }
         return new SearchResult(hits, queryTokens.size(), tokensFound, postingsRead, candidates,
                 System.nanoTime() - start);
+    }
+
+    private static List<TermsEnum> dictionaries(List<LeafReaderContext> leaves) throws IOException {
+        List<TermsEnum> dicts = new ArrayList<>(leaves.size());
+        for (LeafReaderContext leaf : leaves) {
+            dicts.add(Terms.getTerms(leaf.reader(), IndexFields.VALUES).iterator());
+        }
+        return dicts;
+    }
+
+    /** @return postings letti (>= 0) se il termine esiste in almeno un segmento, -1 altrimenti */
+    private static long scanTerm(BytesRef term, List<LeafReaderContext> leaves, List<TermsEnum> dictionaries,
+                                 Set<Integer> excluded, Set2Count set2count) throws IOException {
+        boolean exists = false;
+        long read = 0;
+        PostingsEnum postings = null;
+        for (int i = 0; i < leaves.size(); i++) {
+            TermsEnum dict = dictionaries.get(i);
+            if (!dict.seekExact(term)) {
+                continue;
+            }
+            exists = true;
+            LeafReaderContext leaf = leaves.get(i);
+            Bits live = leaf.reader().getLiveDocs();
+            postings = dict.postings(postings, PostingsEnum.NONE);
+            for (int doc = postings.nextDoc(); doc != NO_MORE_DOCS; doc = postings.nextDoc()) {
+                if (live != null && !live.get(doc)) {
+                    continue;
+                }
+                read++;
+                int global = leaf.docBase + doc;
+                if (!excluded.contains(global)) {
+                    set2count.increment(global);
+                }
+            }
+        }
+        return exists ? read : -1;
     }
 
     /** @return docId globali (vivi) dei documenti che contengono il termine {@code field:value} */

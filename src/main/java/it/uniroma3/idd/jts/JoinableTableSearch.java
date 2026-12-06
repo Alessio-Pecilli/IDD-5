@@ -1,7 +1,6 @@
 package it.uniroma3.idd.jts;
 
 import it.uniroma3.idd.jts.index.IndexFields;
-import it.uniroma3.idd.jts.model.Column;
 import it.uniroma3.idd.jts.normalize.ValueNormalizer;
 import it.uniroma3.idd.jts.search.JoinSearcher;
 import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
@@ -9,6 +8,7 @@ import it.uniroma3.idd.jts.search.MergeListSearcher;
 import it.uniroma3.idd.jts.search.SearchResult;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.TermQuery;
@@ -19,43 +19,52 @@ import org.apache.lucene.store.FSDirectory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Collection;
-import java.util.LinkedHashSet;
+import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Facciata pensata per il riuso in altri progetti: apre un indice di colonne e risponde a
  * query di joinable table search con MergeList (o con la baseline Lucene).
- *
- * <pre>{@code
- * try (JoinableTableSearch jts = JoinableTableSearch.open(Path.of("index"), Normalizers.standard())) {
- *     SearchResult r = jts.search(List.of("Roma", "Milano", "La Spezia"), 10);
- *     r.hits().forEach(System.out::println);
- * }
- * }</pre>
- *
- * <p>Se l'indice viene aggiornato da un {@code ColumnIndexWriter}, {@link #refresh()} rende
- * visibili le modifiche senza riaprire la facciata.</p>
  */
 public final class JoinableTableSearch implements Closeable {
 
     /** Algoritmo da usare per la ricerca. */
     public enum Algorithm {
         /** MergeList sulle posting list (algoritmo dell'homework). */
-        MERGE_LIST,
+        MERGE_LIST(MergeListSearcher::new),
         /** BooleanQuery di Lucene con clausole a score costante (baseline). */
-        LUCENE
+        LUCENE(LuceneQuerySearcher::new);
+
+        private final Function<IndexReader, JoinSearcher> factory;
+
+        Algorithm(Function<IndexReader, JoinSearcher> factory) {
+            this.factory = factory;
+        }
+
+        JoinSearcher create(IndexReader reader) {
+            return factory.apply(reader);
+        }
+
+        /** Converte il nome testuale dell'algoritmo ({@code mergelist}, {@code ml}, {@code lucene}). */
+        public static Algorithm parse(String name) {
+            return switch (name.toLowerCase(Locale.ROOT)) {
+                case "mergelist", "merge-list", "ml" -> MERGE_LIST;
+                case "lucene" -> LUCENE;
+                default -> throw new IllegalArgumentException("Algoritmo sconosciuto: " + name);
+            };
+        }
     }
 
     private final Directory directory;
     private final ValueNormalizer normalizer;
     private final boolean ownsDirectory;
+    private final EnumMap<Algorithm, JoinSearcher> searchers = new EnumMap<>(Algorithm.class);
     private DirectoryReader reader;
-    private MergeListSearcher mergeList;
-    private LuceneQuerySearcher lucene;
 
     private JoinableTableSearch(Directory directory, ValueNormalizer normalizer, boolean ownsDirectory)
             throws IOException {
@@ -67,8 +76,9 @@ public final class JoinableTableSearch implements Closeable {
 
     private void setReader(DirectoryReader newReader) {
         reader = newReader;
-        mergeList = new MergeListSearcher(newReader);
-        lucene = new LuceneQuerySearcher(newReader);
+        for (Algorithm a : Algorithm.values()) {
+            searchers.put(a, a.create(newReader));
+        }
     }
 
     /** Apre l'indice memorizzato nella cartella indicata. */
@@ -100,12 +110,12 @@ public final class JoinableTableSearch implements Closeable {
 
     /** @return il searcher per l'algoritmo richiesto sul reader corrente */
     public JoinSearcher searcher(Algorithm algorithm) {
-        return algorithm == Algorithm.MERGE_LIST ? mergeList : lucene;
+        return searchers.get(algorithm);
     }
 
     /** Normalizza dei valori grezzi nell'insieme di token Q. */
     public Set<String> tokens(Collection<String> rawValues) {
-        return new Column("query", 0, "", rawValues.stream().toList()).tokens(normalizer);
+        return normalizer.normalizeAll(rawValues);
     }
 
     /** Top-k con MergeList a partire da valori grezzi (vengono normalizzati). */
@@ -124,8 +134,7 @@ public final class JoinableTableSearch implements Closeable {
         if (doc.isEmpty() || doc.get().get(IndexFields.TOKENS) == null) {
             return Optional.empty();
         }
-        Set<String> tokens = new LinkedHashSet<>(
-                Arrays.asList(doc.get().get(IndexFields.TOKENS).split(IndexFields.TOKEN_SEPARATOR)));
+        Set<String> tokens = IndexFields.decodeTokens(doc.get().get(IndexFields.TOKENS));
         return Optional.of(searcher(algorithm).search(tokens, k, doc.get().get(IndexFields.TABLE)));
     }
 
@@ -133,7 +142,7 @@ public final class JoinableTableSearch implements Closeable {
     public Optional<Set<String>> tokensOf(String columnId) throws IOException {
         return storedColumn(columnId)
                 .map(d -> d.get(IndexFields.TOKENS))
-                .map(t -> new LinkedHashSet<>(Arrays.asList(t.split(IndexFields.TOKEN_SEPARATOR))));
+                .map(IndexFields::decodeTokens);
     }
 
     /** @return numero di colonne indicizzate (documenti vivi) */

@@ -1,11 +1,11 @@
 package it.uniroma3.idd.jts.search;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.PriorityQueue;
 
-/** Selezione dei k candidati con contatore più alto da una mappa {@code set2count}. */
+/** Selettore dei k candidati migliori tramite min-heap di dimensione k (O(n log k)). */
 final class TopK {
 
     /** Un candidato: docId globale e numero di token in comune con la query. */
@@ -16,7 +16,13 @@ final class TopK {
     static final Comparator<Hit> RANKING = Comparator.comparingInt(Hit::count).reversed()
             .thenComparingInt(Hit::doc);
 
-    private TopK() {
+    private final int k;
+    private final PriorityQueue<Hit> heap;
+
+    TopK(int k) {
+        checkK(k);
+        this.k = k;
+        this.heap = new PriorityQueue<>(k + 1, RANKING.reversed());
     }
 
     static void checkK(int k) {
@@ -25,16 +31,23 @@ final class TopK {
         }
     }
 
-    /**
-     * Seleziona i primi k candidati con un min-heap di dimensione k (O(n log k)).
-     *
-     * @return i candidati ordinati secondo {@link #RANKING}
-     */
-    static List<Hit> select(Map<Integer, int[]> set2count, int k) {
-        PriorityQueue<Hit> heap = new PriorityQueue<>(k + 1, RANKING.reversed());
-        for (Map.Entry<Integer, int[]> e : set2count.entrySet()) {
-            Set2Count.offer(heap, k, e.getKey(), e.getValue()[0]);
+    /** Propone un candidato all'heap dei primi k. */
+    void offer(int doc, int count) {
+        if (heap.size() < k) {
+            heap.add(new Hit(doc, count));
+            return;
         }
-        return Set2Count.sorted(heap);
+        Hit worst = heap.peek();
+        if (count > worst.count() || (count == worst.count() && doc < worst.doc())) {
+            heap.poll();
+            heap.add(new Hit(doc, count));
+        }
+    }
+
+    /** @return i candidati migliori ordinati secondo {@link #RANKING} */
+    List<Hit> results() {
+        List<Hit> result = new ArrayList<>(heap);
+        result.sort(RANKING);
+        return result;
     }
 }

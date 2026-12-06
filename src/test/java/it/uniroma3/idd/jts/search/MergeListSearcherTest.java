@@ -202,7 +202,6 @@ class MergeListSearcherTest {
     @Test
     void arrayCountsGrowsTouchedListAndResets() {
         Set2Count.ArrayCounts counts = new Set2Count.ArrayCounts(5000);
-        assertEquals(5000, counts.capacity());
         for (int d = 0; d < 3000; d++) {
             counts.increment(d);
         }
@@ -218,14 +217,14 @@ class MergeListSearcherTest {
 
     @Test
     void heapKeepsBestCandidatesWithDeterministicTies() {
-        java.util.PriorityQueue<TopK.Hit> heap = new java.util.PriorityQueue<>(TopK.RANKING.reversed());
-        Set2Count.offer(heap, 2, 5, 1);
-        Set2Count.offer(heap, 2, 3, 1);
-        Set2Count.offer(heap, 2, 9, 1);  // pari overlap, docId maggiore: scartato
-        Set2Count.offer(heap, 2, 1, 1);  // pari overlap, docId minore: entra
-        Set2Count.offer(heap, 2, 8, 0);  // overlap minore: scartato
-        Set2Count.offer(heap, 2, 9, 4);  // overlap maggiore: entra
-        assertEquals(List.of(new TopK.Hit(9, 4), new TopK.Hit(1, 1)), Set2Count.sorted(heap));
+        TopK top = new TopK(2);
+        top.offer(5, 1);
+        top.offer(3, 1);
+        top.offer(9, 1);  // pari overlap, docId maggiore: scartato
+        top.offer(1, 1);  // pari overlap, docId minore: entra
+        top.offer(8, 0);  // overlap minore: scartato
+        top.offer(9, 4);  // overlap maggiore: entra
+        assertEquals(List.of(new TopK.Hit(9, 4), new TopK.Hit(1, 1)), top.results());
         Set2Count none = new Set2Count.HashMapCounts();
         none.reset();
         assertEquals(0, none.size());
