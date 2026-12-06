@@ -29,26 +29,33 @@ public final class Experiments {
     public record Report(Map<String, Object> summary, List<String> csvHeader, List<List<Object>> rows) {
     }
 
+    private static final class CorrectnessAcc {
+        private int exact;
+        private int overlapSeq;
+        private double precision;
+
+        void record(boolean same, boolean sameOverlaps, double p) {
+            exact += same ? 1 : 0;
+            overlapSeq += sameOverlaps ? 1 : 0;
+            precision += p;
+        }
+
+        Map<String, Object> toMap(int total) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("exactMatchRate", rate(exact, total));
+            m.put("overlapMatchRate", rate(overlapSeq, total));
+            m.put("meanPrecisionAtK", rate(precision, total));
+            return m;
+        }
+    }
+
     // ------------------------------------------------------------------ correttezza
 
-    /**
-     * Confronta ogni searcher candidato con il riferimento (ground truth).
-     *
-     * <p>Metriche per searcher: <i>exactMatch</i> (stessa lista di risultati, nello stesso ordine),
-     * <i>overlapMatch</i> (stessa sequenza di overlap: tollera ordini diversi a parità di overlap)
-     * e precision@k media calcolata come frazione dei risultati del candidato che hanno overlap
-     * ≥ dell'overlap del k-esimo risultato del riferimento.</p>
-     */
+    /** Confronta ogni searcher candidato con il riferimento (ground truth). */
     public static Report correctness(JoinSearcher reference, List<JoinSearcher> candidates,
                                      List<QueryColumn> queries, int k) throws IOException {
-        Map<String, int[]> exact = new LinkedHashMap<>();
-        Map<String, int[]> overlapSeq = new LinkedHashMap<>();
-        Map<String, double[]> precision = new LinkedHashMap<>();
-        for (JoinSearcher c : candidates) {
-            exact.put(c.name(), new int[1]);
-            overlapSeq.put(c.name(), new int[1]);
-            precision.put(c.name(), new double[1]);
-        }
+        Map<String, CorrectnessAcc> acc = new LinkedHashMap<>();
+        candidates.forEach(c -> acc.put(c.name(), new CorrectnessAcc()));
         List<List<Object>> rows = new ArrayList<>();
         for (QueryColumn q : queries) {
             SearchResult expected = reference.search(q.tokens(), k, q.tableId());
@@ -59,9 +66,7 @@ public final class Experiments {
                 boolean same = expected.hits().equals(actual.hits());
                 boolean sameOverlaps = expectedOverlaps.equals(overlaps(actual));
                 double p = precisionAtK(actual, threshold, expected.hits().size());
-                exact.get(c.name())[0] += same ? 1 : 0;
-                overlapSeq.get(c.name())[0] += sameOverlaps ? 1 : 0;
-                precision.get(c.name())[0] += p;
+                acc.get(c.name()).record(same, sameOverlaps, p);
                 rows.add(List.of(q.columnId(), q.tokens().size(), c.name(), same, sameOverlaps, p));
             }
         }
@@ -70,13 +75,7 @@ public final class Experiments {
         summary.put("queries", queries.size());
         summary.put("k", k);
         Map<String, Object> per = new LinkedHashMap<>();
-        for (JoinSearcher c : candidates) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("exactMatchRate", rate(exact.get(c.name())[0], queries.size()));
-            m.put("overlapMatchRate", rate(overlapSeq.get(c.name())[0], queries.size()));
-            m.put("meanPrecisionAtK", queries.isEmpty() ? 0 : precision.get(c.name())[0] / queries.size());
-            per.put(c.name(), m);
-        }
+        acc.forEach((name, a) -> per.put(name, a.toMap(queries.size())));
         summary.put("searchers", per);
         return new Report(summary, List.of("query", "querySize", "searcher", "exactMatch", "overlapMatch",
                 "precisionAtK"), rows);
@@ -94,18 +93,13 @@ public final class Experiments {
         return r.hits().stream().map(JoinResult::overlap).toList();
     }
 
-    private static double rate(int count, int total) {
-        return total == 0 ? 0 : (double) count / total;
+    private static double rate(double sum, int total) {
+        return total == 0 ? 0 : sum / total;
     }
 
     // ------------------------------------------------------------------ efficienza
 
-    /**
-     * Misura i tempi di risposta di ogni searcher su ogni query.
-     *
-     * @param warmup numero di query (prese dall'inizio della lista) eseguite prima di misurare,
-     *               per scaldare JIT e cache del sistema operativo
-     */
+    /** Misura i tempi di risposta di ogni searcher su ogni query (dopo {@code warmup} query). */
     public static Report efficiency(List<JoinSearcher> searchers, List<QueryColumn> queries, int k, int warmup)
             throws IOException {
         for (int i = 0; i < Math.min(warmup, queries.size()); i++) {
@@ -115,14 +109,14 @@ public final class Experiments {
         }
         Map<String, Histogram> latencyMicros = new LinkedHashMap<>();
         Map<String, Map<String, Histogram>> byBucket = new LinkedHashMap<>();
+        searchers.forEach(s -> {
+            latencyMicros.put(s.name(), new Histogram());
+            byBucket.put(s.name(), new LinkedHashMap<>());
+        });
         Histogram postings = new Histogram();
         Histogram candidates = new Histogram();
         Histogram querySizes = new Histogram();
         List<List<Object>> rows = new ArrayList<>();
-        for (JoinSearcher s : searchers) {
-            latencyMicros.put(s.name(), new Histogram());
-            byBucket.put(s.name(), new LinkedHashMap<>());
-        }
         for (QueryColumn q : queries) {
             querySizes.add(q.tokens().size());
             for (JoinSearcher s : searchers) {
@@ -138,8 +132,16 @@ public final class Experiments {
                         r.candidates(), String.format(Locale.ROOT, "%.3f", r.elapsedMillis())));
             }
         }
+        return new Report(efficiencySummary(queries.size(), k, querySizes, postings, candidates, latencyMicros, byBucket),
+                List.of("query", "querySize", "searcher", "tokensFound", "postingsRead", "candidates", "millis"), rows);
+    }
+
+    private static Map<String, Object> efficiencySummary(int numQueries, int k, Histogram querySizes,
+                                                         Histogram postings, Histogram candidates,
+                                                         Map<String, Histogram> latencyMicros,
+                                                         Map<String, Map<String, Histogram>> byBucket) {
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("queries", queries.size());
+        summary.put("queries", numQueries);
         summary.put("k", k);
         summary.put("querySize", querySizes.summary());
         summary.put("postingsRead", postings.summary());
@@ -148,19 +150,20 @@ public final class Experiments {
         latencyMicros.forEach((name, h) -> lat.put(name, h.summary()));
         summary.put("latencyMicros", lat);
         Map<String, Object> buckets = new LinkedHashMap<>();
-        byBucket.forEach((name, m) -> {
-            Map<String, Object> mb = new LinkedHashMap<>();
-            for (int i = 0; i < SIZE_BUCKETS.length; i++) {
-                String label = bucketLabel(i);
-                if (m.containsKey(label)) {
-                    mb.put(label, m.get(label).summary());
-                }
-            }
-            buckets.put(name, mb);
-        });
+        byBucket.forEach((name, m) -> buckets.put(name, orderedBuckets(m)));
         summary.put("latencyMicrosByQuerySize", buckets);
-        return new Report(summary, List.of("query", "querySize", "searcher", "tokensFound", "postingsRead",
-                "candidates", "millis"), rows);
+        return summary;
+    }
+
+    private static Map<String, Object> orderedBuckets(Map<String, Histogram> map) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (int i = 0; i < SIZE_BUCKETS.length; i++) {
+            String label = bucketLabel(i);
+            if (map.containsKey(label)) {
+                out.put(label, map.get(label).summary());
+            }
+        }
+        return out;
     }
 
     /** Latenza media (µs) di ogni searcher al variare di k. */
@@ -196,34 +199,19 @@ public final class Experiments {
 
     // ------------------------------------------------------------------ efficacia
 
-    /**
-     * Qualità dei risultati restituiti da un searcher.
-     *
-     * <ul>
-     *   <li>overlap, containment e Jaccard del top-1 e medi sui top-k;</li>
-     *   <li>percentuale di query con almeno un risultato e con containment@1 ≥ 0.5 / = 1;</li>
-     *   <li><i>headerAgreement@1</i>: il top-1 ha la stessa intestazione (non vuota, case-insensitive)
-     *       della colonna query — un indicatore indiretto della pertinenza semantica del join.</li>
-     * </ul>
-     */
+    /** Qualità dei risultati restituiti da un searcher. */
     public static Report effectiveness(JoinSearcher searcher, List<QueryColumn> queries, int k) throws IOException {
         Histogram overlap1 = new Histogram();
         Histogram containment1 = new Histogram();
         Histogram jaccard1 = new Histogram();
         Histogram containmentK = new Histogram();
         Histogram resultsPerQuery = new Histogram();
-        int withResults = 0;
-        int half = 0;
-        int full = 0;
-        int headerComparable = 0;
-        int headerAgree = 0;
+        int withResults = 0, half = 0, full = 0, headerComparable = 0, headerAgree = 0;
         List<List<Object>> rows = new ArrayList<>();
         for (QueryColumn q : queries) {
             SearchResult r = searcher.search(q.tokens(), k, q.tableId());
             resultsPerQuery.add(r.hits().size());
-            for (JoinResult h : r.hits()) {
-                containmentK.add(Math.round(h.containment() * 100));
-            }
+            r.hits().forEach(h -> containmentK.add(Math.round(h.containment() * 100)));
             if (r.hits().isEmpty()) {
                 rows.add(List.of(q.columnId(), q.tokens().size(), 0, 0.0, 0.0, "", ""));
                 continue;

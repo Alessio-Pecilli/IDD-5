@@ -15,11 +15,14 @@ import it.uniroma3.idd.jts.search.SearchResult;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
+import org.apache.lucene.store.FSDirectory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -208,5 +211,27 @@ class ExperimentsTest {
         Map<String, Object> bs = Experiments.effectiveness(blankHeader, hq, 1).summary();
         assertEquals(0, bs.get("headerComparableQueries"));
         assertEquals(1.0, bs.get("containmentAt1Eq100"));
+    }
+
+    @Test
+    void evaluationSuiteRunsWithAndWithoutData(@TempDir Path tmp) throws IOException {
+        Path indexDir = tmp.resolve("idx");
+        Path toy = TestData.resource("toy");
+        try (Directory fs = FSDirectory.open(indexDir);
+             ColumnIndexWriter w = new ColumnIndexWriter(fs, Normalizers.standard())) {
+            w.addAll(TableSource.open(toy), 0, n -> { });
+        }
+        List<String> logs = new ArrayList<>();
+        EvaluationSuite.Result withData = EvaluationSuite.run(
+                new EvaluationSuite.Config(indexDir, 3, 10, 2, 1000, 42, 2, toy, 6),
+                Normalizers.standard(), logs::add, n -> { });
+        assertEquals(4, withData.csvFiles().size());
+        assertTrue(withData.summary().containsKey("correctnessBruteForce"));
+
+        EvaluationSuite.Result noData = EvaluationSuite.run(
+                new EvaluationSuite.Config(indexDir, 3, 3, 2, 1000, 42, 1, null, 6),
+                Normalizers.standard(), logs::add, n -> { });
+        assertEquals(3, noData.csvFiles().size());
+        assertFalse(noData.summary().containsKey("correctnessBruteForce"));
     }
 }
