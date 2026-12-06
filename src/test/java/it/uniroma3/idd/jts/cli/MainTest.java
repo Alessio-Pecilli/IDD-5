@@ -205,19 +205,18 @@ class MainTest {
     @Test
     void helpers() {
         run("help");
-        Main main = new Main(new ByteArrayInputStream(new byte[0]), new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8));
-        main.progress(12345);
+        ResultPrinter printer = new ResultPrinter(new PrintStream(out, true, StandardCharsets.UTF_8));
+        printer.progress(12345);
         assertTrue(out().contains("12,345") || out().contains("12.345"), out());
-        assertEquals("abc", Main.abbreviate("abc", 3));
-        assertEquals("Page ref=1_2#0", Main.displayId("http://dbpedia.org/resource/Page?dbpv=2016-10&nif=table&ref=1_2#0"));
-        assertEquals("Page#3", Main.displayId("https://example.org/x/Page#3"));
-        assertEquals("plain#1", Main.displayId("plain#1"));
-        assertEquals("u#1", Main.displayId("http://a/b/u#1"));
-        assertEquals("ab…", Main.abbreviate("abcd", 3));
-        assertEquals(Algorithm.MERGE_LIST, Main.algorithm("merge-list"));
-        assertEquals(Algorithm.LUCENE, Main.algorithm("LUCENE"));
-        assertThrows(IllegalArgumentException.class, () -> Main.algorithm("x"));
+        assertEquals("abc", ResultPrinter.abbreviate("abc", 3));
+        assertEquals("Page ref=1_2#0", ResultPrinter.displayId("http://dbpedia.org/resource/Page?dbpv=2016-10&nif=table&ref=1_2#0"));
+        assertEquals("Page#3", ResultPrinter.displayId("https://example.org/x/Page#3"));
+        assertEquals("plain#1", ResultPrinter.displayId("plain#1"));
+        assertEquals("u#1", ResultPrinter.displayId("http://a/b/u#1"));
+        assertEquals("ab…", ResultPrinter.abbreviate("abcd", 3));
+        assertEquals(Algorithm.MERGE_LIST, Algorithm.parse("merge-list"));
+        assertEquals(Algorithm.LUCENE, Algorithm.parse("LUCENE"));
+        assertThrows(IllegalArgumentException.class, () -> Algorithm.parse("x"));
     }
 
     @Test

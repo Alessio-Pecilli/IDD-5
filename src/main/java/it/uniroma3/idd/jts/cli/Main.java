@@ -2,25 +2,17 @@ package it.uniroma3.idd.jts.cli;
 
 import it.uniroma3.idd.jts.JoinableTableSearch;
 import it.uniroma3.idd.jts.JoinableTableSearch.Algorithm;
-import it.uniroma3.idd.jts.eval.Experiments;
-import it.uniroma3.idd.jts.eval.QuerySampler;
-import it.uniroma3.idd.jts.eval.QuerySampler.QueryColumn;
+import it.uniroma3.idd.jts.eval.EvaluationSuite;
 import it.uniroma3.idd.jts.index.ColumnIndexWriter;
 import it.uniroma3.idd.jts.io.CsvTableSource;
 import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Table;
 import it.uniroma3.idd.jts.normalize.Normalizers;
 import it.uniroma3.idd.jts.normalize.ValueNormalizer;
-import it.uniroma3.idd.jts.search.BruteForceSearcher;
-import it.uniroma3.idd.jts.search.JoinResult;
-import it.uniroma3.idd.jts.search.JoinSearcher;
-import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
-import it.uniroma3.idd.jts.search.MergeListSearcher;
 import it.uniroma3.idd.jts.search.SearchResult;
 import it.uniroma3.idd.jts.stats.DatasetStatistics;
 import it.uniroma3.idd.jts.stats.IndexStatistics;
 import org.apache.lucene.index.DirectoryReader;
-import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
 
@@ -37,14 +29,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.function.IntConsumer;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Interfaccia a riga di comando. Esegui {@code java -jar target/jts.jar help} per l'elenco dei comandi.
+ * Facade Controller stateless dell'interfaccia a riga di comando.
  */
 public final class Main {
 
@@ -78,18 +67,16 @@ public final class Main {
             Formati supportati: dataset "tables" di Mentor (.json, .json.gz, .tar.gz) e CSV/TSV (file o cartella).
             """;
 
-    private static final Pattern URL_QUERY_REF = Pattern.compile("\\?[^#]*?ref=");
-
     private final InputStream in;
     private final PrintStream out;
     private final PrintStream err;
-    /** Ultimi risultati stampati (per il comando {@code use <n>} della demo). */
-    private List<JoinResult> lastHits = List.of();
+    private final ResultPrinter printer;
 
     Main(InputStream in, PrintStream out, PrintStream err) {
         this.in = in;
         this.out = out;
         this.err = err;
+        this.printer = new ResultPrinter(out);
     }
 
     public static void main(String[] argv) {
@@ -124,15 +111,13 @@ public final class Main {
         }
     }
 
-    // ------------------------------------------------------------------ stats
-
     private void stats(Args args, ValueNormalizer normalizer) throws IOException {
         TableSource source = TableSource.open(args.path("data"));
         long start = System.nanoTime();
         DatasetStatistics stats = DatasetStatistics.compute(source, normalizer, args.longValue("limit", 0),
-                50_000, this::progress);
+                50_000, printer::progress);
         Map<String, Object> report = stats.toReport();
-        report.put("elapsedSeconds", seconds(start));
+        report.put("elapsedSeconds", (System.nanoTime() - start) / 1e9);
         Path file = Reports.writeJson(args.path("out"), "dataset-stats.json", report);
         out.printf(Locale.ROOT, "Tabelle: %,d  Colonne: %,d  Celle: %,d  Nulli: %,d%n",
                 stats.tables(), stats.columns(), stats.cells(), stats.nullCells());
@@ -140,13 +125,6 @@ public final class Main {
                 stats.rowsPerTable().mean(), stats.columnsPerTable().mean(), stats.nullsPerTable().mean());
         out.println("Report: " + file);
     }
-
-    /** Stampa l'avanzamento delle operazioni lunghe. */
-    void progress(long tables) {
-        out.printf("  ... %,d tabelle%n", tables);
-    }
-
-    // ------------------------------------------------------------------ index
 
     private void index(Args args, ValueNormalizer normalizer) throws IOException {
         TableSource source = TableSource.open(args.path("data"));
@@ -156,14 +134,14 @@ public final class Main {
         try (Directory dir = FSDirectory.open(indexDir);
              ColumnIndexWriter writer = new ColumnIndexWriter(dir, normalizer, !args.flag("append"),
                      args.intValue("min-distinct", 1), !args.flag("no-tokens"))) {
-            report = writer.addAll(source, args.longValue("limit", 0), this::progress);
+            report = writer.addAll(source, args.longValue("limit", 0), printer::progress);
             mergeStart = System.nanoTime();
             if (args.flag("merge")) {
                 writer.forceMerge();
                 writer.commit();
             }
         }
-        double mergeSeconds = seconds(mergeStart);
+        double mergeSeconds = (System.nanoTime() - mergeStart) / 1e9;
         long bytes = directorySize(indexDir);
         out.printf(Locale.ROOT, "Indicizzate %,d colonne da %,d tabelle in %.1f s (indice: %.1f MB)%n",
                 report.columns(), report.tables(), report.elapsedNanos() / 1e9, bytes / 1e6);
@@ -199,11 +177,9 @@ public final class Main {
         }
     }
 
-    // ------------------------------------------------------------------ search / demo
-
     private void search(Args args, ValueNormalizer normalizer) throws IOException {
         int k = args.intValue("k", 10);
-        Algorithm algorithm = algorithm(args.get("algo", "mergelist"));
+        Algorithm algorithm = Algorithm.parse(args.get("algo", "mergelist"));
         try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer)) {
             SearchResult result;
             if (args.has("column")) {
@@ -211,10 +187,9 @@ public final class Main {
                         () -> new IllegalArgumentException("Colonna non trovata (o token non memorizzati): "
                                 + args.require("column")));
             } else {
-                Set<String> tokens = jts.tokens(queryValues(args));
-                result = jts.searcher(algorithm).search(tokens, k);
+                result = jts.searcher(algorithm).search(jts.tokens(queryValues(args)), k);
             }
-            print(result);
+            printer.print(result);
         }
     }
 
@@ -235,181 +210,24 @@ public final class Main {
         throw new IllegalArgumentException("Specificare --values, --column oppure --csv");
     }
 
-    static Algorithm algorithm(String name) {
-        return Algorithm.parse(name);
-    }
-
-    private void print(SearchResult r) {
-        out.printf(Locale.ROOT, "|Q| = %d, token nel dizionario = %d, postings letti = %,d, candidati = %,d, tempo = %.2f ms%n",
-                r.querySize(), r.tokensFound(), r.postingsRead(), r.candidates(), r.elapsedMillis());
-        lastHits = r.hits();
-        if (r.hits().isEmpty()) {
-            out.println("Nessuna colonna joinabile trovata.");
-            return;
+    private void eval(Args args, ValueNormalizer normalizer) throws IOException {
+        Path outDir = args.path("out");
+        EvaluationSuite.Config config = new EvaluationSuite.Config(
+                args.path("index"), args.intValue("k", 10), args.intValue("queries", 1000),
+                args.intValue("min-size", 5), args.intValue("max-size", 1_000_000),
+                args.longValue("seed", 42), args.intValue("warmup", 50),
+                args.has("data") ? args.path("data") : null, args.intValue("subset", 20_000));
+        EvaluationSuite.Result result = EvaluationSuite.run(config, normalizer, out::println, printer::progress);
+        for (EvaluationSuite.CsvFile csv : result.csvFiles()) {
+            Reports.writeCsv(outDir, csv.name(), csv.header(), csv.rows());
         }
-        out.printf("%-4s %-8s %-8s %-8s %-8s %-28s %s%n", "#", "overlap", "|X|", "contain", "jaccard", "header", "colonna");
-        int i = 1;
-        for (JoinResult h : r.hits()) {
-            out.printf(Locale.ROOT, "%-4d %-8d %-8d %-8.3f %-8.3f %-28s %s%n", i++, h.overlap(), h.columnSize(),
-                    h.containment(), h.jaccard(), abbreviate(h.header(), 28), abbreviate(displayId(h.columnId()), 70));
-        }
-    }
-
-    /**
-     * Abbrevia gli id che sono URL (es. le risorse DBpedia del dataset Mentor) per la stampa:
-     * {@code http://dbpedia.org/resource/Pagina?dbpv=...&ref=1_2#0} → {@code Pagina ref=1_2#0}.
-     */
-    static String displayId(String id) {
-        if (!id.startsWith("http")) {
-            return id;
-        }
-        int q = id.indexOf('?');
-        String s = id.substring(id.lastIndexOf('/', q < 0 ? id.length() - 1 : q) + 1);
-        return URL_QUERY_REF.matcher(s).replaceFirst(" ref=");
-    }
-
-    private void searchColumn(JoinableTableSearch jts, String columnId, int k, Algorithm algorithm) throws IOException {
-        Optional<SearchResult> r = jts.searchByColumn(columnId, k, algorithm);
-        if (r.isPresent()) {
-            out.println("Colonna query: " + displayId(columnId));
-            out.println("Q = " + abbreviate(String.valueOf(jts.tokensOf(columnId).orElseThrow()), 200));
-            print(r.get());
-        } else {
-            out.println("Colonna non trovata: " + columnId);
-        }
-    }
-
-    static String abbreviate(String s, int max) {
-        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+        out.println("Report: " + Reports.writeJson(outDir, "evaluation.json", result.summary()));
     }
 
     private void demo(Args args, ValueNormalizer normalizer) throws IOException {
-        int k = args.intValue("k", 10);
-        Algorithm algorithm = Algorithm.MERGE_LIST;
-        try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer)) {
-            out.printf("Indice aperto: %,d colonne. Comandi: values a | b | c  —  sample  —  use <n>  —"
-                    + "  column <id>  —  k <n>  —  algo mergelist|lucene  —  quit%n", jts.numColumns());
-            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            long seed = 1;
-            String line;
-            boolean running = true;
-            out.print("jts> ");
-            while (running && (line = reader.readLine()) != null) {
-                String cmd = line.strip();
-                int space = cmd.indexOf(' ');
-                String verb = space < 0 ? cmd : cmd.substring(0, space);
-                String arg = space < 0 ? "" : cmd.substring(space + 1).strip();
-                try {
-                    switch (verb) {
-                        case "quit", "exit" -> running = false;
-                        case "" -> {
-                            // riga vuota
-                        }
-                        case "k" -> k = Integer.parseInt(arg);
-                        case "algo" -> algorithm = algorithm(arg);
-                        case "values" -> print(jts.searcher(algorithm).search(
-                                jts.tokens(Arrays.asList(arg.split("\\|"))), k));
-                        case "column" -> searchColumn(jts, arg, k, algorithm);
-                        case "use" -> {
-                            int n = Integer.parseInt(arg);
-                            if (n < 1 || n > lastHits.size()) {
-                                throw new IllegalArgumentException("Nessun risultato numero " + n);
-                            }
-                            searchColumn(jts, lastHits.get(n - 1).columnId(), k, algorithm);
-                        }
-                        case "sample" -> {
-                            List<QueryColumn> q = QuerySampler.sample(jts.reader(), 1, 5, 50, seed++);
-                            if (q.isEmpty()) {
-                                out.println("Nessuna colonna campionabile.");
-                            } else {
-                                out.println("Colonna query: " + displayId(q.getFirst().columnId())
-                                        + " [" + q.getFirst().header() + "]");
-                                out.println("Q = " + abbreviate(String.valueOf(q.getFirst().tokens()), 200));
-                                print(jts.searcher(algorithm).search(q.getFirst().tokens(), k, q.getFirst().tableId()));
-                            }
-                        }
-                        default -> out.println("Comando sconosciuto: " + verb);
-                    }
-                } catch (IllegalArgumentException e) {
-                    out.println("Errore: " + e.getMessage());
-                }
-                if (running) {
-                    out.print("jts> ");
-                }
-            }
+        try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            new DemoSession(jts, printer, out, args.intValue("k", 10)).run(reader);
         }
-    }
-
-    // ------------------------------------------------------------------ eval
-
-    private void eval(Args args, ValueNormalizer normalizer) throws IOException {
-        Path outDir = args.path("out");
-        int k = args.intValue("k", 10);
-        int n = args.intValue("queries", 1000);
-        int minSize = args.intValue("min-size", 5);
-        int maxSize = args.intValue("max-size", 1_000_000);
-        long seed = args.longValue("seed", 42);
-        Map<String, Object> all = new LinkedHashMap<>();
-
-        try (Directory dir = FSDirectory.open(args.path("index")); DirectoryReader reader = DirectoryReader.open(dir)) {
-            List<QueryColumn> queries = QuerySampler.sample(reader, n, minSize, maxSize, seed);
-            out.printf("Query campionate: %d (|Q| in [%d, %d])%n", queries.size(), minSize, maxSize);
-            JoinSearcher mergeList = new MergeListSearcher(reader);
-            JoinSearcher mergeListHash = new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP);
-            JoinSearcher lucene = new LuceneQuerySearcher(reader);
-
-            out.println("[1/4] Correttezza: MergeList vs Lucene BooleanQuery sull'indice completo");
-            Experiments.Report c = Experiments.correctness(lucene, List.of(mergeList, mergeListHash), queries, k);
-            Reports.writeCsv(outDir, "correctness-full.csv", c.csvHeader(), c.rows());
-            all.put("correctnessFullIndex", c.summary());
-
-            out.println("[2/4] Efficienza");
-            Experiments.Report e = Experiments.efficiency(List.of(mergeList, mergeListHash, lucene), queries, k,
-                    args.intValue("warmup", 50));
-            Reports.writeCsv(outDir, "efficiency.csv", e.csvHeader(), e.rows());
-            all.put("efficiency", e.summary());
-            all.put("latencyVsK", Experiments.latencyVsK(List.of(mergeList, mergeListHash, lucene),
-                    queries.subList(0, Math.min(200, queries.size())), new int[]{1, 5, 10, 50, 100}));
-
-            out.println("[3/4] Efficacia");
-            Experiments.Report q = Experiments.effectiveness(mergeList, queries, k);
-            Reports.writeCsv(outDir, "effectiveness.csv", q.csvHeader(), q.rows());
-            all.put("effectiveness", q.summary());
-        }
-
-        if (args.has("data")) {
-            int subset = args.intValue("subset", 20_000);
-            out.printf("[4/4] Correttezza vs brute force su %,d tabelle%n", subset);
-            TableSource source = TableSource.open(args.path("data"));
-            List<Table> tables;
-            try (Stream<Table> s = source.stream()) {
-                tables = s.limit(subset).toList();
-            }
-            BruteForceSearcher brute = new BruteForceSearcher(TableSource.of(tables), normalizer, 1);
-            try (Directory mem = new ByteBuffersDirectory()) {
-                try (ColumnIndexWriter w = new ColumnIndexWriter(mem, normalizer)) {
-                    w.addAll(TableSource.of(tables), 0, this::progress);
-                }
-                try (DirectoryReader reader = DirectoryReader.open(mem)) {
-                    List<QueryColumn> queries = QuerySampler.sample(reader, Math.min(n, 500), minSize, maxSize, seed);
-                    Experiments.Report c = Experiments.correctness(brute,
-                            List.of(new MergeListSearcher(reader),
-                                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP),
-                                    new LuceneQuerySearcher(reader)), queries, k);
-                    Reports.writeCsv(outDir, "correctness-bruteforce.csv", c.csvHeader(), c.rows());
-                    Map<String, Object> s = new LinkedHashMap<>(c.summary());
-                    s.put("tables", tables.size());
-                    s.put("columns", brute.size());
-                    all.put("correctnessBruteForce", s);
-                }
-            }
-        } else {
-            out.println("[4/4] Correttezza vs brute force saltata (specificare --data)");
-        }
-        out.println("Report: " + Reports.writeJson(outDir, "evaluation.json", all));
-    }
-
-    private static double seconds(long startNanos) {
-        return (System.nanoTime() - startNanos) / 1e9;
     }
 }
