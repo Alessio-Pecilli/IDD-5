@@ -104,9 +104,9 @@ class ColumnIndexWriterTest {
 
     @Test
     void dropsTokensLongerThanTheLimit() {
-        String longValue = "a".repeat(ColumnIndexWriter.MAX_TOKEN_LENGTH + 1);
+        String longValue = "a".repeat(IndexFields.MAX_TOKEN_LENGTH + 1);
         Column c = new Column("t", 0, "h", List.of(longValue, "short"));
-        assertEquals(Set.of("short"), ColumnIndexWriter.indexableTokens(c, Normalizers.standard()));
+        assertEquals(Set.of("short"), IndexFields.indexableTokens(c, Normalizers.standard()));
     }
 
     @Test

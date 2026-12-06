@@ -1,6 +1,13 @@
 package it.uniroma3.idd.jts.index;
 
-/** Nomi dei campi Lucene usati dall'indice delle colonne. */
+import it.uniroma3.idd.jts.model.Column;
+import it.uniroma3.idd.jts.normalize.ValueNormalizer;
+
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/** Schema, limiti e codifica dei campi Lucene usati dall'indice delle colonne. */
 public final class IndexFields {
 
     /** Id univoco della colonna ({@code tableId#indice}). */
@@ -23,6 +30,29 @@ public final class IndexFields {
     /** Separatore dei token nel campo memorizzato {@link #TOKENS}. */
     public static final String TOKEN_SEPARATOR = "\u001f";
 
+    /**
+     * Lunghezza massima (in caratteri) di un token indicizzabile: Lucene limita i termini a
+     * 32766 byte; valori così lunghi sono testi descrittivi e non chiavi di join.
+     */
+    public static final int MAX_TOKEN_LENGTH = 1000;
+
     private IndexFields() {
+    }
+
+    /** Token distinti normalizzati della colonna entro {@link #MAX_TOKEN_LENGTH}. */
+    public static Set<String> indexableTokens(Column column, ValueNormalizer normalizer) {
+        Set<String> tokens = column.tokens(normalizer);
+        tokens.removeIf(t -> t.length() > MAX_TOKEN_LENGTH);
+        return tokens;
+    }
+
+    /** Codifica i token nel formato memorizzato nel campo {@link #TOKENS}. */
+    public static String encodeTokens(Set<String> tokens) {
+        return String.join(TOKEN_SEPARATOR, tokens);
+    }
+
+    /** Decodifica i token dal formato memorizzato nel campo {@link #TOKENS}. */
+    public static Set<String> decodeTokens(String stored) {
+        return new LinkedHashSet<>(Arrays.asList(stored.split(TOKEN_SEPARATOR)));
     }
 }

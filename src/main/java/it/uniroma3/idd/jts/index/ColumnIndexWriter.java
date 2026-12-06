@@ -19,12 +19,10 @@ import org.apache.lucene.store.Directory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.LongConsumer;
-import java.util.stream.Stream;
 
 /**
  * Costruisce l'indice invertito <i>valore → posting list di colonne</i> su cui opera
@@ -52,11 +50,8 @@ public final class ColumnIndexWriter implements Closeable {
         VALUES_TYPE.freeze();
     }
 
-    /**
-     * Lunghezza massima (in caratteri) di un token indicizzabile: Lucene limita i termini a
-     * 32766 byte; valori così lunghi sono testi descrittivi e non chiavi di join.
-     */
-    public static final int MAX_TOKEN_LENGTH = 1000;
+    /** Alias di {@link IndexFields#MAX_TOKEN_LENGTH} per compatibilità. */
+    public static final int MAX_TOKEN_LENGTH = IndexFields.MAX_TOKEN_LENGTH;
 
     /** Ogni quante tabelle viene invocata la callback di avanzamento. */
     public static final int PROGRESS_STEP = 10_000;
@@ -98,23 +93,13 @@ public final class ColumnIndexWriter implements Closeable {
     public int addTable(Table table) throws IOException {
         List<Document> docs = new ArrayList<>();
         for (Column column : table.columns()) {
-            Set<String> tokens = indexableTokens(column, normalizer);
+            Set<String> tokens = IndexFields.indexableTokens(column, normalizer);
             if (tokens.size() >= minDistinctValues) {
                 docs.add(toDocument(table, column, tokens));
             }
         }
         writer.updateDocuments(new Term(IndexFields.TABLE, table.id()), docs);
         return docs.size();
-    }
-
-    /**
-     * Token di una colonna che finiscono nell'indice: valori distinti normalizzati non nulli,
-     * esclusi quelli più lunghi di {@link #MAX_TOKEN_LENGTH}.
-     */
-    public static Set<String> indexableTokens(Column column, ValueNormalizer normalizer) {
-        Set<String> tokens = column.tokens(normalizer);
-        tokens.removeIf(t -> t.length() > MAX_TOKEN_LENGTH);
-        return tokens;
     }
 
     /**
@@ -126,20 +111,10 @@ public final class ColumnIndexWriter implements Closeable {
      */
     public IndexingReport addAll(TableSource source, long limit, LongConsumer progress) throws IOException {
         long start = System.nanoTime();
-        long tables = 0;
-        long columns = 0;
-        try (Stream<Table> stream = source.stream()) {
-            Iterator<Table> it = (limit > 0 ? stream.limit(limit) : stream).iterator();
-            while (it.hasNext()) {
-                columns += addTable(it.next());
-                tables++;
-                if (tables % PROGRESS_STEP == 0) {
-                    progress.accept(tables);
-                }
-            }
-        }
+        long[] columns = new long[1];
+        long tables = source.forEach(limit, PROGRESS_STEP, progress, table -> columns[0] += addTable(table));
         commit();
-        return new IndexingReport(tables, columns, System.nanoTime() - start);
+        return new IndexingReport(tables, columns[0], System.nanoTime() - start);
     }
 
     /** Rimuove dall'indice tutte le colonne della tabella indicata. */
@@ -172,7 +147,7 @@ public final class ColumnIndexWriter implements Closeable {
         doc.add(new StoredField(IndexFields.SIZE, tokens.size()));
         doc.add(new NumericDocValuesField(IndexFields.SIZE, tokens.size()));
         if (storeTokens) {
-            doc.add(new StoredField(IndexFields.TOKENS, String.join(IndexFields.TOKEN_SEPARATOR, tokens)));
+            doc.add(new StoredField(IndexFields.TOKENS, IndexFields.encodeTokens(tokens)));
         }
         for (String token : tokens) {
             doc.add(new Field(IndexFields.VALUES, token, VALUES_TYPE));

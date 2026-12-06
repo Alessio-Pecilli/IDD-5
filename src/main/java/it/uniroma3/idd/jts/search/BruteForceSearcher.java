@@ -1,6 +1,6 @@
 package it.uniroma3.idd.jts.search;
 
-import it.uniroma3.idd.jts.index.ColumnIndexWriter;
+import it.uniroma3.idd.jts.index.IndexFields;
 import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Column;
 import it.uniroma3.idd.jts.model.Table;
@@ -41,7 +41,7 @@ public final class BruteForceSearcher implements JoinSearcher {
         try (Stream<Table> tables = source.stream()) {
             tables.forEach(table -> {
                 for (Column column : table.columns()) {
-                    Set<String> tokens = ColumnIndexWriter.indexableTokens(column, normalizer);
+                    Set<String> tokens = IndexFields.indexableTokens(column, normalizer);
                     if (tokens.size() >= min) {
                         entries.add(new Entry(column, table.context(), tokens));
                         tokens.forEach(t -> documentFrequency.merge(t, 1, Integer::sum));

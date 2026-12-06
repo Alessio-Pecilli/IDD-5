@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 
 /**
@@ -20,11 +22,42 @@ import java.util.stream.Stream;
 @FunctionalInterface
 public interface TableSource {
 
+    /** Consumatore di tabelle che può lanciare {@link IOException}. */
+    @FunctionalInterface
+    interface TableConsumer {
+        void accept(Table table) throws IOException;
+    }
+
     /**
      * Apre uno stream (lazy) delle tabelle. Lo stream va chiuso dal chiamante
      * (try-with-resources) per rilasciare i file sottostanti.
      */
     Stream<Table> stream() throws IOException;
+
+    /**
+     * Elabora le tabelle in streaming con limite opzionale e callback di avanzamento.
+     *
+     * @param limit        numero massimo di tabelle ({@code <= 0} = tutte)
+     * @param progressStep ogni quante tabelle invocare {@code progress}
+     * @param progress     callback di avanzamento
+     * @param action       operazione su ogni tabella
+     * @return numero di tabelle elaborate
+     */
+    default long forEach(long limit, long progressStep, LongConsumer progress, TableConsumer action)
+            throws IOException {
+        long count = 0;
+        try (Stream<Table> s = stream()) {
+            Iterator<Table> it = (limit > 0 ? s.limit(limit) : s).iterator();
+            while (it.hasNext()) {
+                action.accept(it.next());
+                count++;
+                if (count % progressStep == 0) {
+                    progress.accept(count);
+                }
+            }
+        }
+        return count;
+    }
 
     /** @return una sorgente in memoria sulle tabelle date */
     static TableSource of(List<Table> tables) {

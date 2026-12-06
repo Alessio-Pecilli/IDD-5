@@ -9,7 +9,6 @@ import org.apache.lucene.util.Bits;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -67,7 +66,7 @@ public final class QuerySampler {
                 continue;
             }
             queries.add(new QueryColumn(d.get(IndexFields.ID), d.get(IndexFields.TABLE), d.get(IndexFields.HEADER),
-                    new LinkedHashSet<>(Arrays.asList(tokens.split(IndexFields.TOKEN_SEPARATOR)))));
+                    IndexFields.decodeTokens(tokens)));
         }
         return queries;
     }
