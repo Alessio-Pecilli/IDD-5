@@ -365,6 +365,53 @@ class MergeListSearcherTest {
     }
 
     @Test
+    void smallestColumnTieBreakerPrefersSmallerColumnOnEqualOverlap() throws IOException {
+        List<Table> tables = List.of(
+                TestData.singleColumn("BIG", "roma", "milano", "x1", "x2", "x3"),
+                TestData.singleColumn("SMALL_B", "roma", "milano"),
+                TestData.singleColumn("SMALL_A", "roma", "milano"),
+                TestData.singleColumn("SMALL_C", "roma", "milano"),
+                TestData.singleColumn("SINGLE", "roma"));
+        try (Directory dir = index(tables); DirectoryReader reader = DirectoryReader.open(dir)) {
+            MergeListSearcher mlDoc = new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY,
+                    TieBreaker.DOC_ID);
+            MergeOptSearcher optDoc = new MergeOptSearcher(reader, TieBreaker.DOC_ID);
+            assertEquals("MergeList", mlDoc.name());
+            assertEquals("MergeOpt", optDoc.name());
+
+            MergeListSearcher mlSmall = new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY,
+                    TieBreaker.SMALLEST_COLUMN);
+            MergeOptSearcher optSmall = new MergeOptSearcher(reader, TieBreaker.SMALLEST_COLUMN);
+            MergeListSearcher hashSmall = new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP,
+                    TieBreaker.SMALLEST_COLUMN);
+            assertEquals("MergeList-SmallCol", mlSmall.name());
+            assertEquals("MergeOpt-SmallCol", optSmall.name());
+
+            Set<String> query = q("roma", "milano", "napoli");
+            SearchResult r = mlSmall.search(query, 2);
+            assertEquals(List.of("SMALL_B", "SMALL_A"), r.hits().stream().map(JoinResult::tableId).toList());
+            assertEquals(r.hits(), optSmall.search(query, 2).hits());
+            assertEquals(r.hits(), hashSmall.search(query, 2).hits());
+            // overlap differente (SINGLE ha overlap=1 vs SMALL_* overlap=2) con k=5
+            assertEquals(5, mlSmall.search(query, 5).hits().size());
+        }
+        // segmento privo di DocValues SIZE: copre ramo dv == null in ColumnSizes.load
+        try (Directory noDvDir = new ByteBuffersDirectory()) {
+            try (org.apache.lucene.index.IndexWriter iw = new org.apache.lucene.index.IndexWriter(
+                    noDvDir, new org.apache.lucene.index.IndexWriterConfig())) {
+                org.apache.lucene.document.Document doc = new org.apache.lucene.document.Document();
+                doc.add(new org.apache.lucene.document.StringField("id", "raw#0",
+                        org.apache.lucene.document.Field.Store.YES));
+                iw.addDocument(doc);
+                iw.commit();
+            }
+            try (DirectoryReader r = DirectoryReader.open(noDvDir)) {
+                assertEquals(1, ColumnSizes.load(r).length);
+            }
+        }
+    }
+
+    @Test
     void joinResultMetricsHandleEmptySets() {
         JoinResult empty = new JoinResult("c", "t", 0, "", "", 0, 0, 0);
         assertEquals(0.0, empty.containment());

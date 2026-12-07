@@ -211,6 +211,12 @@ class ExperimentsTest {
         Map<String, Object> bs = Experiments.effectiveness(blankHeader, hq, 1).summary();
         assertEquals(0, bs.get("headerComparableQueries"));
         assertEquals(1.0, bs.get("containmentAt1Eq100"));
+
+        assertTrue(Experiments.headersMatchNormalized("Author(s)", "Author"));
+        assertTrue(Experiments.headersMatchNormalized("Home Club", "Club"));
+        assertFalse(Experiments.headersMatchNormalized("Votes", "Acres"));
+        assertFalse(Experiments.headersMatchNormalized("---", "City"));
+        assertFalse(Experiments.headersMatchNormalized("City", "---"));
     }
 
     @Test

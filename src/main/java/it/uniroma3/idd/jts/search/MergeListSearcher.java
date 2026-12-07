@@ -44,22 +44,34 @@ public final class MergeListSearcher implements JoinSearcher {
 
     private final IndexReader reader;
     private final Counts counts;
+    private final TieBreaker tieBreaker;
+    private final int[] columnSizes;
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
 
-    /** MergeList con {@code set2count} ad array denso. */
+    /** MergeList con {@code set2count} ad array denso e tie-breaker per {@code docId}. */
     public MergeListSearcher(IndexReader reader) {
         this(reader, Counts.ARRAY);
     }
 
     public MergeListSearcher(IndexReader reader, Counts counts) {
+        this(reader, counts, TieBreaker.DOC_ID, null);
+    }
+
+    public MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker) throws IOException {
+        this(reader, counts, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader));
+    }
+
+    private MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker, int[] columnSizes) {
         this.reader = Objects.requireNonNull(reader);
         this.counts = Objects.requireNonNull(counts);
+        this.tieBreaker = tieBreaker;
+        this.columnSizes = columnSizes;
         this.arrays = ThreadLocal.withInitial(() -> new Set2Count.ArrayCounts(reader.maxDoc()));
     }
 
     @Override
     public String name() {
-        return counts.searcherName;
+        return counts.searcherName + tieBreaker.suffix();
     }
 
     @Override
@@ -82,7 +94,7 @@ public final class MergeListSearcher implements JoinSearcher {
         }
 
         set2count.exclude(excluded);
-        List<TopK.Hit> top = set2count.top(k);
+        List<TopK.Hit> top = set2count.top(k, tieBreaker, columnSizes);
         int candidates = set2count.size();
         set2count.reset();
         List<JoinResult> hits = IndexLookups.toResults(reader, top, queryTokens.size());

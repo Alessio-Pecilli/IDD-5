@@ -206,7 +206,7 @@ public final class Experiments {
         Histogram jaccard1 = new Histogram();
         Histogram containmentK = new Histogram();
         Histogram resultsPerQuery = new Histogram();
-        int withResults = 0, half = 0, full = 0, headerComparable = 0, headerAgree = 0;
+        int withResults = 0, half = 0, full = 0, headerComparable = 0, headerAgree = 0, normHeaderAgree = 0;
         List<List<Object>> rows = new ArrayList<>();
         for (QueryColumn q : queries) {
             SearchResult r = searcher.search(q.tokens(), k, q.tableId());
@@ -226,6 +226,7 @@ public final class Experiments {
             if (!q.header().isBlank() && !top.header().isBlank()) {
                 headerComparable++;
                 headerAgree += q.header().strip().equalsIgnoreCase(top.header().strip()) ? 1 : 0;
+                normHeaderAgree += headersMatchNormalized(q.header(), top.header()) ? 1 : 0;
             }
             rows.add(List.of(q.columnId(), q.tokens().size(), top.overlap(),
                     round(top.containment()), round(top.jaccard()), q.header(), top.header()));
@@ -238,6 +239,7 @@ public final class Experiments {
         s.put("containmentAt1GE50", rate(half, queries.size()));
         s.put("containmentAt1Eq100", rate(full, queries.size()));
         s.put("headerAgreementAt1", rate(headerAgree, headerComparable));
+        s.put("normalizedHeaderAgreementAt1", rate(normHeaderAgree, headerComparable));
         s.put("headerComparableQueries", headerComparable);
         s.put("overlapAt1", overlap1.summary());
         s.put("containmentPercentAt1", containment1.summary());
@@ -247,6 +249,32 @@ public final class Experiments {
         s.put("resultsPerQuery", resultsPerQuery.summary());
         return new Report(s, List.of("query", "querySize", "overlap1", "containment1", "jaccard1",
                 "queryHeader", "topHeader"), rows);
+    }
+
+    /** @return {@code true} se i due header coincidono dopo normalizzazione o condividono un token */
+    static boolean headersMatchNormalized(String a, String b) {
+        String na = normalizeHeader(a);
+        String nb = normalizeHeader(b);
+        if (na.isEmpty() || nb.isEmpty()) {
+            return false;
+        }
+        if (na.equals(nb)) {
+            return true;
+        }
+        java.util.Set<String> tokensA = java.util.Set.of(na.split(" "));
+        for (String tok : nb.split(" ")) {
+            if (tokensA.contains(tok)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeHeader(String h) {
+        return h.toLowerCase(Locale.ROOT)
+                .replace("(s)", "")
+                .replaceAll("[^a-z0-9]+", " ")
+                .strip();
     }
 
     private static double round(double v) {

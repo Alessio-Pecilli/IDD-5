@@ -20,8 +20,13 @@ interface Set2Count {
     /** @return numero di colonne candidate (al netto delle escluse) */
     int size();
 
-    /** @return i k candidati migliori, ordinati secondo {@link TopK#RANKING} */
-    List<TopK.Hit> top(int k);
+    /** @return i k candidati migliori, ordinati secondo il {@link TieBreaker} */
+    List<TopK.Hit> top(int k, TieBreaker tieBreaker, int[] columnSizes);
+
+    /** @return i k candidati migliori per docId crescente */
+    default List<TopK.Hit> top(int k) {
+        return top(k, TieBreaker.DOC_ID, null);
+    }
 
     /** Azzera la struttura dopo la query, se riutilizzata. */
     default void reset() {
@@ -49,8 +54,8 @@ interface Set2Count {
         }
 
         @Override
-        public List<TopK.Hit> top(int k) {
-            TopK top = new TopK(k);
+        public List<TopK.Hit> top(int k, TieBreaker tieBreaker, int[] columnSizes) {
+            TopK top = new TopK(k, tieBreaker, columnSizes);
             counts.forEach((doc, c) -> top.offer(doc, c[0]));
             return top.results();
         }
@@ -96,8 +101,8 @@ interface Set2Count {
         }
 
         @Override
-        public List<TopK.Hit> top(int k) {
-            TopK top = new TopK(k);
+        public List<TopK.Hit> top(int k, TieBreaker tieBreaker, int[] columnSizes) {
+            TopK top = new TopK(k, tieBreaker, columnSizes);
             for (int i = 0; i < n; i++) {
                 int doc = touched[i];
                 int c = Short.toUnsignedInt(counts[doc]);
@@ -106,6 +111,50 @@ interface Set2Count {
                 }
             }
             return top.results();
+        }
+
+        void incrementExisting(int doc) {
+            counts[doc]++;
+        }
+
+        /**
+         * Calcola in {@code O(n)} la soglia esatta {@code tau} (overlap del {@code k}-esimo miglior
+         * candidato non escluso) usando un istogramma sui contatori in {@code [1, maxCount]}.
+         */
+        int kthOverlap(int maxCount, int k, int[] excludedDocs) {
+            int[] freq = new int[maxCount + 1];
+            for (int i = 0; i < n; i++) {
+                freq[Short.toUnsignedInt(counts[touched[i]])]++;
+            }
+            for (int doc : excludedDocs) {
+                int c = Short.toUnsignedInt(counts[doc]);
+                if (c > 0) {
+                    freq[c]--;
+                }
+            }
+            int seen = 0;
+            for (int c = maxCount; c >= 1; c--) {
+                seen += freq[c];
+                if (seen >= k) {
+                    return c;
+                }
+            }
+            return 0;
+        }
+
+        /** Raccoglie i docId attivi con contatore almeno {@code minCount}, ordinati per docId crescente. */
+        int[] activeCandidates(int minCount) {
+            int[] active = new int[n];
+            int m = 0;
+            for (int i = 0; i < n; i++) {
+                int doc = touched[i];
+                if (Short.toUnsignedInt(counts[doc]) >= minCount) {
+                    active[m++] = doc;
+                }
+            }
+            int[] trimmed = Arrays.copyOf(active, m);
+            Arrays.sort(trimmed);
+            return trimmed;
         }
 
         @Override

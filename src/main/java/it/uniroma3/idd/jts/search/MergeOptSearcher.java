@@ -28,16 +28,28 @@ public final class MergeOptSearcher implements JoinSearcher {
     }
 
     private final IndexReader reader;
+    private final TieBreaker tieBreaker;
+    private final int[] columnSizes;
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
 
     public MergeOptSearcher(IndexReader reader) {
+        this(reader, TieBreaker.DOC_ID, null);
+    }
+
+    public MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker) throws IOException {
+        this(reader, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader));
+    }
+
+    private MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker, int[] columnSizes) {
         this.reader = Objects.requireNonNull(reader);
+        this.tieBreaker = tieBreaker;
+        this.columnSizes = columnSizes;
         this.arrays = ThreadLocal.withInitial(() -> new Set2Count.ArrayCounts(reader.maxDoc()));
     }
 
     @Override
     public String name() {
-        return "MergeOpt";
+        return "MergeOpt" + tieBreaker.suffix();
     }
 
     @Override
@@ -55,7 +67,7 @@ public final class MergeOptSearcher implements JoinSearcher {
         Set2Count.ArrayCounts set2count = arrays.get();
         long postingsRead = executeWithPruning(terms, leaves, dictionaries, excluded, k, set2count);
         set2count.exclude(excluded);
-        List<TopK.Hit> top = set2count.top(k);
+        List<TopK.Hit> top = set2count.top(k, tieBreaker, columnSizes);
         int candidates = set2count.size();
         set2count.reset();
         List<JoinResult> hits = IndexLookups.toResults(reader, top, queryTokens.size());

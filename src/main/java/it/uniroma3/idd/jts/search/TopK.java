@@ -1,7 +1,5 @@
 package it.uniroma3.idd.jts.search;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -14,18 +12,22 @@ final class TopK {
     record Hit(int doc, int count) {
     }
 
-    /** Ordine dei risultati: overlap decrescente, poi docId crescente (ordine di indicizzazione). */
-    static final Comparator<Hit> RANKING = Comparator.comparingInt(Hit::count).reversed()
-            .thenComparingInt(Hit::doc);
-
     private final int k;
+    private final TieBreaker tieBreaker;
+    private final int[] columnSizes;
     private final int[] docs;
     private final int[] counts;
     private int size;
 
     TopK(int k) {
+        this(k, TieBreaker.DOC_ID, null);
+    }
+
+    TopK(int k, TieBreaker tieBreaker, int[] columnSizes) {
         checkK(k);
         this.k = k;
+        this.tieBreaker = tieBreaker;
+        this.columnSizes = columnSizes;
         this.docs = new int[k];
         this.counts = new int[k];
     }
@@ -44,32 +46,29 @@ final class TopK {
             siftUp(size++);
             return;
         }
-        if (isBetter(doc, count, docs[0], counts[0])) {
+        if (tieBreaker.isBetter(doc, count, docs[0], counts[0], columnSizes)) {
             docs[0] = doc;
             counts[0] = count;
             siftDown(0);
         }
     }
 
-    /** @return i candidati migliori ordinati secondo {@link #RANKING} */
+    /** @return i candidati migliori ordinati dal primo al {@code k}-esimo secondo il {@link TieBreaker} */
     List<Hit> results() {
-        List<Hit> result = new ArrayList<>(size);
-        for (int i = 0; i < size; i++) {
-            result.add(new Hit(docs[i], counts[i]));
+        Hit[] ordered = new Hit[size];
+        for (int i = ordered.length - 1; i >= 0; i--) {
+            ordered[i] = new Hit(docs[0], counts[0]);
+            docs[0] = docs[--size];
+            counts[0] = counts[size];
+            siftDown(0);
         }
-        result.sort(RANKING);
-        return result;
-    }
-
-    /** @return {@code true} se {@code (docA, countA)} precede {@code (docB, countB)} nel ranking */
-    private static boolean isBetter(int docA, int countA, int docB, int countB) {
-        return countA > countB || (countA == countB && docA < docB);
+        return List.of(ordered);
     }
 
     private void siftUp(int i) {
         while (i > 0) {
             int parent = (i - 1) >>> 1;
-            if (!isBetter(docs[parent], counts[parent], docs[i], counts[i])) {
+            if (!tieBreaker.isBetter(docs[parent], counts[parent], docs[i], counts[i], columnSizes)) {
                 break;
             }
             swap(i, parent);
@@ -82,10 +81,10 @@ final class TopK {
         while (i < half) {
             int child = (i << 1) + 1;
             int right = child + 1;
-            if (right < size && isBetter(docs[child], counts[child], docs[right], counts[right])) {
+            if (right < size && tieBreaker.isBetter(docs[child], counts[child], docs[right], counts[right], columnSizes)) {
                 child = right;
             }
-            if (!isBetter(docs[i], counts[i], docs[child], counts[child])) {
+            if (!tieBreaker.isBetter(docs[i], counts[i], docs[child], counts[child], columnSizes)) {
                 break;
             }
             swap(i, child);
