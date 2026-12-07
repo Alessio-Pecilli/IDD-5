@@ -8,10 +8,12 @@ import it.uniroma3.idd.jts.stats.Histogram;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Esperimenti di valutazione. Ogni metodo restituisce un report (mappa serializzabile in JSON)
@@ -251,6 +253,32 @@ public final class Experiments {
                 "queryHeader", "topHeader"), rows);
     }
 
+    /** Ablation study di efficacia su varianti incrementali dello stesso indice. */
+    public static Report effectivenessAblation(List<JoinSearcher> variants, List<QueryColumn> queries, int k)
+            throws IOException {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        List<List<Object>> rows = new ArrayList<>(variants.size());
+        for (JoinSearcher v : variants) {
+            Map<String, Object> s = effectiveness(v, queries, k).summary();
+            summary.put(v.name(), s);
+            rows.add(ablationRow(v.name(), s));
+        }
+        return new Report(summary, List.of("variant", "queriesWithResults", "containmentAt1GE50",
+                "containmentAt1Eq100", "overlapAt1Median", "containmentAt1Median",
+                "jaccardAt1Median", "jaccardAt1Mean", "headerAgreementAt1", "normalizedHeaderAgreementAt1"), rows);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> ablationRow(String name, Map<String, Object> s) {
+        Map<String, Object> overlap1 = (Map<String, Object>) s.get("overlapAt1");
+        Map<String, Object> cont1 = (Map<String, Object>) s.get("containmentPercentAt1");
+        Map<String, Object> jacc1 = (Map<String, Object>) s.get("jaccardPercentAt1");
+        return List.of(name, s.get("queriesWithResults"), s.get("containmentAt1GE50"),
+                s.get("containmentAt1Eq100"), overlap1.get("median"), cont1.get("median"),
+                jacc1.get("median"), jacc1.get("mean"),
+                s.get("headerAgreementAt1"), s.get("normalizedHeaderAgreementAt1"));
+    }
+
     /** @return {@code true} se i due header coincidono dopo normalizzazione o condividono un token */
     static boolean headersMatchNormalized(String a, String b) {
         String na = normalizeHeader(a);
@@ -261,7 +289,7 @@ public final class Experiments {
         if (na.equals(nb)) {
             return true;
         }
-        java.util.Set<String> tokensA = java.util.Set.of(na.split(" "));
+        Set<String> tokensA = Set.copyOf(Arrays.asList(na.split(" ")));
         for (String tok : nb.split(" ")) {
             if (tokensA.contains(tok)) {
                 return true;

@@ -169,8 +169,10 @@ class MainTest {
         assertEquals(1.0, json.at("/correctnessFullIndex/searchers/MergeList/exactMatchRate").asDouble());
         assertEquals(1.0, json.at("/correctnessBruteForce/searchers/MergeList/exactMatchRate").asDouble());
         assertEquals(1.0, json.at("/correctnessBruteForce/searchers/LuceneBooleanQuery/exactMatchRate").asDouble());
-        assertTrue(json.has("efficiency") && json.has("effectiveness") && json.has("latencyVsK"));
-        for (String f : List.of("correctness-full.csv", "efficiency.csv", "effectiveness.csv", "correctness-bruteforce.csv")) {
+        assertTrue(json.has("efficiency") && json.has("effectiveness") && json.has("latencyVsK")
+                && json.has("effectivenessAblation"));
+        for (String f : List.of("correctness-full.csv", "efficiency.csv", "effectiveness.csv",
+                "ablation-effectiveness.csv", "correctness-bruteforce.csv")) {
             assertTrue(Files.size(outDir.resolve(f)) > 0, f);
         }
 

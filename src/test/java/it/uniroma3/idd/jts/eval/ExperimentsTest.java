@@ -214,6 +214,7 @@ class ExperimentsTest {
 
         assertTrue(Experiments.headersMatchNormalized("Author(s)", "Author"));
         assertTrue(Experiments.headersMatchNormalized("Home Club", "Club"));
+        assertTrue(Experiments.headersMatchNormalized("0 vs 0", "0"));
         assertFalse(Experiments.headersMatchNormalized("Votes", "Acres"));
         assertFalse(Experiments.headersMatchNormalized("---", "City"));
         assertFalse(Experiments.headersMatchNormalized("City", "---"));
@@ -231,13 +232,14 @@ class ExperimentsTest {
         EvaluationSuite.Result withData = EvaluationSuite.run(
                 new EvaluationSuite.Config(indexDir, 3, 10, 2, 1000, 42, 2, toy, 6),
                 Normalizers.standard(), logs::add, n -> { });
-        assertEquals(4, withData.csvFiles().size());
+        assertEquals(5, withData.csvFiles().size());
         assertTrue(withData.summary().containsKey("correctnessBruteForce"));
+        assertTrue(withData.summary().containsKey("effectivenessAblation"));
 
         EvaluationSuite.Result noData = EvaluationSuite.run(
                 new EvaluationSuite.Config(indexDir, 3, 3, 2, 1000, 42, 1, null, 6),
                 Normalizers.standard(), logs::add, n -> { });
-        assertEquals(3, noData.csvFiles().size());
+        assertEquals(4, noData.csvFiles().size());
         assertFalse(noData.summary().containsKey("correctnessBruteForce"));
     }
 }

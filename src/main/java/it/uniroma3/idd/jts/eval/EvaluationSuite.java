@@ -10,6 +10,7 @@ import it.uniroma3.idd.jts.search.JoinSearcher;
 import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
 import it.uniroma3.idd.jts.search.MergeListSearcher;
 import it.uniroma3.idd.jts.search.MergeOptSearcher;
+import it.uniroma3.idd.jts.search.TieBreaker;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
@@ -83,9 +84,15 @@ public final class EvaluationSuite {
             all.put("latencyVsK", Experiments.latencyVsK(allSearchers,
                     queries.subList(0, Math.min(200, queries.size())), new int[]{1, 5, 10, 50, 100}));
 
-            log.accept("[3/4] Efficacia");
+            log.accept("[3/4] Efficacia + Ablation Study (TieBreaker, SameType)");
             addReport(all, csvFiles, "effectiveness", "effectiveness.csv",
                     Experiments.effectiveness(mergeList, queries, config.k()));
+            JoinSearcher smallCol = new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY,
+                    TieBreaker.SMALLEST_COLUMN, false);
+            JoinSearcher sameType = new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY,
+                    TieBreaker.SMALLEST_COLUMN, true);
+            addReport(all, csvFiles, "effectivenessAblation", "ablation-effectiveness.csv",
+                    Experiments.effectivenessAblation(List.of(mergeList, smallCol, sameType), queries, config.k()));
         }
     }
 
