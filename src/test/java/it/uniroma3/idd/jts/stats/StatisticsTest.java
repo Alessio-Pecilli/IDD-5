@@ -4,6 +4,7 @@ import it.uniroma3.idd.jts.TestData;
 import it.uniroma3.idd.jts.index.ColumnIndexWriter;
 import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Column;
+import it.uniroma3.idd.jts.model.ColumnType;
 import it.uniroma3.idd.jts.model.Table;
 import it.uniroma3.idd.jts.normalize.Normalizers;
 import org.apache.lucene.index.DirectoryReader;

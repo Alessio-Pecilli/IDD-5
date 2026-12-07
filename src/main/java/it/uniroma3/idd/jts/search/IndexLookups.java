@@ -65,9 +65,9 @@ final class IndexLookups {
         return n == 0 ? NO_EXCLUDED : Arrays.copyOf(docs, n);
     }
 
-    /** Scansiona interamente la posting list di {@code term} su tutti i segmenti. */
+    /** Scansiona interamente la posting list di {@code term} su tutti i segmenti (con filtro tipo opzionale). */
     static long scanFullTerm(BytesRef term, List<LeafReaderContext> leaves, List<TermsEnum> dictionaries,
-                             Set2Count set2count) throws IOException {
+                             Set2Count set2count, byte[] columnTypes, byte expectedType) throws IOException {
         boolean exists = false;
         long read = 0;
         PostingsEnum postings = null;
@@ -85,7 +85,10 @@ final class IndexLookups {
                     continue;
                 }
                 read++;
-                set2count.increment(leaf.docBase + doc);
+                int global = leaf.docBase + doc;
+                if (columnTypes == null || ColumnTypes.matches(columnTypes, global, expectedType)) {
+                    set2count.increment(global);
+                }
             }
         }
         return exists ? read : -1;

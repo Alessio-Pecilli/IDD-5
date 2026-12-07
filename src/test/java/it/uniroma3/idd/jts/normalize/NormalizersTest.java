@@ -62,9 +62,30 @@ class NormalizersTest {
         assertTrue(Normalizers.exact().isNull(""));
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Café|cafe",
+            "Città [1]|citta",
+            "1,234,567|1234567",
+            "1,234.56|1234.56",
+            "HUN 23x15px|hun",
+            "Roma, Milano|roma, milano",
+            "%|%"
+    })
+    void enhancedNormalizesDiacriticsNumbersAndWikiArtifacts(String raw, String expected) {
+        assertEquals(Optional.of(expected), Normalizers.enhanced().normalize(raw));
+    }
+
+    @Test
+    void enhancedTreatsStandaloneWikiPixelArtifactAsNull() {
+        assertTrue(Normalizers.enhanced().isNull("23x15px"));
+        assertTrue(Normalizers.enhanced().isNull(null));
+    }
+
     @Test
     void byNameResolvesKnownNormalizers() {
         assertSame(Normalizers.standard(), Normalizers.byName("STANDARD"));
+        assertSame(Normalizers.enhanced(), Normalizers.byName("enhanced"));
         assertSame(Normalizers.lowercase(), Normalizers.byName("lowercase"));
         assertSame(Normalizers.exact(), Normalizers.byName("Exact"));
         assertThrows(IllegalArgumentException.class, () -> Normalizers.byName("foo"));

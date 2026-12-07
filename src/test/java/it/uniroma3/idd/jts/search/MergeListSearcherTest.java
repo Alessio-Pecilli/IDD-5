@@ -412,6 +412,57 @@ class MergeListSearcherTest {
     }
 
     @Test
+    void sameTypeFilterAndTieBreakerParse() throws IOException {
+        assertEquals(TieBreaker.DOC_ID, TieBreaker.parse("docid"));
+        assertEquals(TieBreaker.SMALLEST_COLUMN, TieBreaker.parse("size"));
+        assertThrows(IllegalArgumentException.class, () -> TieBreaker.parse("bad"));
+
+        List<Table> tables = List.of(
+                TestData.singleColumn("NUM_COL", "1", "2", "3"),
+                TestData.singleColumn("TEXT_COL", "1", "2", "a", "b", "c"));
+        try (Directory dir = index(tables); DirectoryReader reader = DirectoryReader.open(dir)) {
+            MergeListSearcher mlSame = new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY,
+                    TieBreaker.SMALLEST_COLUMN, true);
+            MergeOptSearcher optSame = new MergeOptSearcher(reader, TieBreaker.SMALLEST_COLUMN, true);
+            assertEquals("MergeList-SmallCol-SameType", mlSame.name());
+            assertEquals("MergeOpt-SmallCol-SameType", optSame.name());
+
+            Set<String> numQuery = q("1", "2");
+            SearchResult r = mlSame.search(numQuery, 5);
+            assertEquals(List.of("NUM_COL"), r.hits().stream().map(JoinResult::tableId).toList());
+            assertEquals(r.hits(), optSame.search(numQuery, 5).hits());
+            assertEquals(List.of("NUM_COL"),
+                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP, TieBreaker.DOC_ID, true)
+                            .search(numQuery, 5).hits().stream().map(JoinResult::tableId).toList());
+        }
+
+        // segmento privo di DocValues TYPE: copre dv == null e fallback actual < 0 in ColumnTypes
+        try (Directory noTypeDir = new ByteBuffersDirectory()) {
+            try (org.apache.lucene.index.IndexWriter iw = new org.apache.lucene.index.IndexWriter(
+                    noTypeDir, new org.apache.lucene.index.IndexWriterConfig())) {
+                org.apache.lucene.document.Document doc = new org.apache.lucene.document.Document();
+                doc.add(new org.apache.lucene.document.StringField(it.uniroma3.idd.jts.index.IndexFields.ID, "raw#0",
+                        org.apache.lucene.document.Field.Store.YES));
+                doc.add(new org.apache.lucene.document.StringField(it.uniroma3.idd.jts.index.IndexFields.TABLE, "raw",
+                        org.apache.lucene.document.Field.Store.YES));
+                doc.add(new org.apache.lucene.document.StoredField(it.uniroma3.idd.jts.index.IndexFields.COLUMN, 0));
+                doc.add(new org.apache.lucene.document.StoredField(it.uniroma3.idd.jts.index.IndexFields.HEADER, "h"));
+                doc.add(new org.apache.lucene.document.StoredField(it.uniroma3.idd.jts.index.IndexFields.CONTEXT, "c"));
+                doc.add(new org.apache.lucene.document.StoredField(it.uniroma3.idd.jts.index.IndexFields.SIZE, 1));
+                doc.add(new org.apache.lucene.document.StringField(it.uniroma3.idd.jts.index.IndexFields.VALUES, "1",
+                        org.apache.lucene.document.Field.Store.NO));
+                iw.addDocument(doc);
+                iw.commit();
+            }
+            try (DirectoryReader r = DirectoryReader.open(noTypeDir)) {
+                MergeListSearcher fallback = new MergeListSearcher(r, MergeListSearcher.Counts.ARRAY,
+                        TieBreaker.DOC_ID, true);
+                assertEquals(1, fallback.search(q("1", "2"), 5).hits().size());
+            }
+        }
+    }
+
+    @Test
     void joinResultMetricsHandleEmptySets() {
         JoinResult empty = new JoinResult("c", "t", 0, "", "", 0, 0, 0);
         assertEquals(0.0, empty.containment());

@@ -2,6 +2,7 @@ package it.uniroma3.idd.jts.stats;
 
 import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Column;
+import it.uniroma3.idd.jts.model.ColumnType;
 import it.uniroma3.idd.jts.model.Table;
 import it.uniroma3.idd.jts.normalize.ValueNormalizer;
 

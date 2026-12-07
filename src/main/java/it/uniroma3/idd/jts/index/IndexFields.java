@@ -22,6 +22,8 @@ public final class IndexFields {
     public static final String CONTEXT = "context";
     /** Numero di valori distinti della colonna (|X|). */
     public static final String SIZE = "size";
+    /** Tipo prevalente della colonna ({@code NUMERIC}, {@code DATE}, {@code TEXT}). */
+    public static final String TYPE = "type";
     /** Token della colonna memorizzati (per usare la colonna come query). */
     public static final String TOKENS = "tokens";
     /** Campo indicizzato: un termine per ogni valore distinto normalizzato. */

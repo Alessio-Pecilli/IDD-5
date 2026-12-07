@@ -3,6 +3,7 @@ package it.uniroma3.idd.jts.search;
 import org.apache.lucene.index.IndexReader;
 
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * Strategia di spareggio a parità di overlap ({@code |Q ∩ X|}) tra colonne candidate.
@@ -47,6 +48,15 @@ public enum TieBreaker {
 
     String suffix() {
         return suffix;
+    }
+
+    /** Converte il nome testuale ({@code docid} oppure {@code size}). */
+    public static TieBreaker parse(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "docid", "doc-id" -> DOC_ID;
+            case "size", "smallest", "jaccard" -> SMALLEST_COLUMN;
+            default -> throw new IllegalArgumentException("Tie-breaker sconosciuto: " + name);
+        };
     }
 
     abstract int[] loadSizes(IndexReader reader) throws IOException;

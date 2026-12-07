@@ -47,6 +47,7 @@ class ColumnIndexWriterTest {
             assertEquals("city", d.get(IndexFields.HEADER));
             assertEquals("page", d.get(IndexFields.CONTEXT));
             assertEquals(2, d.getField(IndexFields.SIZE).numericValue().intValue());
+            assertEquals("TEXT", d.get(IndexFields.TYPE));
             assertEquals("roma" + IndexFields.TOKEN_SEPARATOR + "milano", d.get(IndexFields.TOKENS));
         }
         assertEquals(IndexOptions.DOCS, ColumnIndexWriter.VALUES_TYPE.indexOptions());

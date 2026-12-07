@@ -9,7 +9,9 @@ import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Table;
 import it.uniroma3.idd.jts.normalize.Normalizers;
 import it.uniroma3.idd.jts.normalize.ValueNormalizer;
+import it.uniroma3.idd.jts.search.JoinSearcher;
 import it.uniroma3.idd.jts.search.SearchResult;
+import it.uniroma3.idd.jts.search.TieBreaker;
 import it.uniroma3.idd.jts.stats.DatasetStatistics;
 import it.uniroma3.idd.jts.stats.IndexStatistics;
 import org.apache.lucene.index.DirectoryReader;
@@ -54,7 +56,7 @@ public final class Main {
               index-stats --index <dir> --out <dir> [--top 50]
                       dizionario e distribuzione delle lunghezze delle posting list
               search  --index <dir> (--values "a|b|c" | --column <tableId#i> | --csv <file> --col <i>)
-                      [--k 10] [--algo mergelist|mergeopt|lucene]
+                      [--k 10] [--algo mergelist|mergeopt|lucene] [--tie-break docid|size] [--same-type]
                       top-k colonne joinabili
               eval    --index <dir> --out <dir> [--queries 1000] [--k 10] [--min-size 5]
                       [--max-size 1000000] [--seed 42] [--warmup 50] [--data <file|dir> --subset 20000]
@@ -63,7 +65,7 @@ public final class Main {
                       sessione interattiva
               help    questo messaggio
 
-            Opzione comune: --normalizer standard|lowercase|exact (default: standard)
+            Opzione comune: --normalizer standard|enhanced|lowercase|exact (default: standard)
             Formati supportati: dataset "tables" di Mentor (.json, .json.gz, .tar.gz) e CSV/TSV (file o cartella).
             """;
 
@@ -182,14 +184,17 @@ public final class Main {
     private void search(Args args, ValueNormalizer normalizer) throws IOException {
         int k = args.intValue("k", 10);
         Algorithm algorithm = Algorithm.parse(args.get("algo", "mergelist"));
+        TieBreaker tieBreaker = TieBreaker.parse(args.get("tie-break", "docid"));
+        boolean sameType = args.flag("same-type");
         try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer)) {
+            JoinSearcher searcher = jts.searcher(algorithm, tieBreaker, sameType);
             SearchResult result;
             if (args.has("column")) {
-                result = jts.searchByColumn(args.require("column"), k, algorithm).orElseThrow(
+                result = jts.searchByColumn(args.require("column"), k, searcher).orElseThrow(
                         () -> new IllegalArgumentException("Colonna non trovata (o token non memorizzati): "
                                 + args.require("column")));
             } else {
-                result = jts.searcher(algorithm).search(jts.tokens(queryValues(args)), k);
+                result = searcher.search(jts.tokens(queryValues(args)), k);
             }
             printer.print(result);
         }

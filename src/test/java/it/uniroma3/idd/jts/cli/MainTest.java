@@ -141,6 +141,9 @@ class MainTest {
         assertEquals(0, run("search", "--index", index.toString(), "--column", "weather#0", "--algo", "opt"));
         assertTrue(out().contains("italian_cities#0"));
         assertFalse(out().contains("weather#0"));
+        assertEquals(0, run("search", "--index", index.toString(), "--values", "Roma|Milano",
+                "--tie-break", "size", "--same-type"));
+        assertTrue(out().contains("italian_cities#0"));
         assertEquals(0, run("search", "--index", index.toString(), "--values", "Atlantide"));
         assertTrue(out().contains("Nessuna colonna"));
 

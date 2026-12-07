@@ -2,6 +2,7 @@ package it.uniroma3.idd.jts.index;
 
 import it.uniroma3.idd.jts.io.TableSource;
 import it.uniroma3.idd.jts.model.Column;
+import it.uniroma3.idd.jts.model.ColumnType;
 import it.uniroma3.idd.jts.model.Table;
 import it.uniroma3.idd.jts.normalize.ValueNormalizer;
 import org.apache.lucene.document.Document;
@@ -190,6 +191,9 @@ public final class ColumnIndexWriter implements Closeable {
         doc.add(new StoredField(IndexFields.CONTEXT, table.context()));
         doc.add(new StoredField(IndexFields.SIZE, tokens.size()));
         doc.add(new NumericDocValuesField(IndexFields.SIZE, tokens.size()));
+        ColumnType type = ColumnType.ofValues(tokens);
+        doc.add(new StoredField(IndexFields.TYPE, type.name()));
+        doc.add(new NumericDocValuesField(IndexFields.TYPE, type.ordinal()));
         if (storeTokens) {
             doc.add(new StoredField(IndexFields.TOKENS, IndexFields.encodeTokens(tokens)));
         }

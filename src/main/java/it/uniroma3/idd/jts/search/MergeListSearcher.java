@@ -1,5 +1,6 @@
 package it.uniroma3.idd.jts.search;
 
+import it.uniroma3.idd.jts.model.ColumnType;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.TermsEnum;
@@ -46,6 +47,7 @@ public final class MergeListSearcher implements JoinSearcher {
     private final Counts counts;
     private final TieBreaker tieBreaker;
     private final int[] columnSizes;
+    private final byte[] columnTypes;
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
 
     /** MergeList con {@code set2count} ad array denso e tie-breaker per {@code docId}. */
@@ -54,24 +56,32 @@ public final class MergeListSearcher implements JoinSearcher {
     }
 
     public MergeListSearcher(IndexReader reader, Counts counts) {
-        this(reader, counts, TieBreaker.DOC_ID, null);
+        this(reader, counts, TieBreaker.DOC_ID, null, null);
     }
 
     public MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker) throws IOException {
-        this(reader, counts, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader));
+        this(reader, counts, tieBreaker, false);
     }
 
-    private MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker, int[] columnSizes) {
+    public MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker, boolean sameType)
+            throws IOException {
+        this(reader, counts, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader),
+                sameType ? ColumnTypes.load(reader) : null);
+    }
+
+    private MergeListSearcher(IndexReader reader, Counts counts, TieBreaker tieBreaker,
+                              int[] columnSizes, byte[] columnTypes) {
         this.reader = Objects.requireNonNull(reader);
         this.counts = Objects.requireNonNull(counts);
         this.tieBreaker = tieBreaker;
         this.columnSizes = columnSizes;
+        this.columnTypes = columnTypes;
         this.arrays = ThreadLocal.withInitial(() -> new Set2Count.ArrayCounts(reader.maxDoc()));
     }
 
     @Override
     public String name() {
-        return counts.searcherName + tieBreaker.suffix();
+        return counts.searcherName + tieBreaker.suffix() + (columnTypes != null ? "-SameType" : "");
     }
 
     @Override
@@ -81,12 +91,14 @@ public final class MergeListSearcher implements JoinSearcher {
         int[] excluded = IndexLookups.excludedDocs(reader, excludeTableId);
         List<LeafReaderContext> leaves = reader.leaves();
         List<TermsEnum> dictionaries = IndexLookups.dictionaries(leaves);
+        byte queryType = columnTypes == null ? -1 : (byte) ColumnType.ofValues(queryTokens).ordinal();
 
         Set2Count set2count = counts.acquire(arrays);
         int tokensFound = 0;
         long postingsRead = 0;
         for (String token : queryTokens) {
-            long read = IndexLookups.scanFullTerm(new BytesRef(token), leaves, dictionaries, set2count);
+            long read = IndexLookups.scanFullTerm(new BytesRef(token), leaves, dictionaries,
+                    set2count, columnTypes, queryType);
             if (read >= 0) {
                 tokensFound++;
                 postingsRead += read;

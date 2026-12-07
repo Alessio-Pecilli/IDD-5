@@ -111,6 +111,18 @@ class JoinableTableSearchTest {
     void openingAMissingIndexFails() throws IOException {
         assertEquals(Algorithm.MERGE_OPT, Algorithm.parse("mergeopt"));
         assertEquals(Algorithm.MERGE_OPT, Algorithm.parse("opt"));
+        try (JoinableTableSearch jts = JoinableTableSearch.open(buildToyIndex(true), Normalizers.standard())) {
+            assertEquals("MergeList-SmallCol-SameType",
+                    jts.searcher(Algorithm.MERGE_LIST, it.uniroma3.idd.jts.search.TieBreaker.SMALLEST_COLUMN, true).name());
+            assertEquals("MergeOpt-SmallCol",
+                    jts.searcher(Algorithm.MERGE_OPT, it.uniroma3.idd.jts.search.TieBreaker.SMALLEST_COLUMN, false).name());
+            assertEquals("LuceneBooleanQuery",
+                    jts.searcher(Algorithm.LUCENE, it.uniroma3.idd.jts.search.TieBreaker.DOC_ID, false).name());
+            assertThrows(IllegalArgumentException.class,
+                    () -> jts.searcher(Algorithm.LUCENE, it.uniroma3.idd.jts.search.TieBreaker.SMALLEST_COLUMN, false));
+            assertThrows(IllegalArgumentException.class,
+                    () -> jts.searcher(Algorithm.LUCENE, it.uniroma3.idd.jts.search.TieBreaker.DOC_ID, true));
+        }
         Path empty = Files.createDirectories(tmp.resolve("empty"));
         assertThrows(IOException.class, () -> JoinableTableSearch.open(empty, Normalizers.standard()));
     }

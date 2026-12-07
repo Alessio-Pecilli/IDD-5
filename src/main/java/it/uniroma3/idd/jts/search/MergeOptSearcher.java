@@ -1,5 +1,6 @@
 package it.uniroma3.idd.jts.search;
 
+import it.uniroma3.idd.jts.model.ColumnType;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.PostingsEnum;
@@ -30,26 +31,33 @@ public final class MergeOptSearcher implements JoinSearcher {
     private final IndexReader reader;
     private final TieBreaker tieBreaker;
     private final int[] columnSizes;
+    private final byte[] columnTypes;
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
 
     public MergeOptSearcher(IndexReader reader) {
-        this(reader, TieBreaker.DOC_ID, null);
+        this(reader, TieBreaker.DOC_ID, null, null);
     }
 
     public MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker) throws IOException {
-        this(reader, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader));
+        this(reader, tieBreaker, false);
     }
 
-    private MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker, int[] columnSizes) {
+    public MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker, boolean sameType) throws IOException {
+        this(reader, Objects.requireNonNull(tieBreaker), tieBreaker.loadSizes(reader),
+                sameType ? ColumnTypes.load(reader) : null);
+    }
+
+    private MergeOptSearcher(IndexReader reader, TieBreaker tieBreaker, int[] columnSizes, byte[] columnTypes) {
         this.reader = Objects.requireNonNull(reader);
         this.tieBreaker = tieBreaker;
         this.columnSizes = columnSizes;
+        this.columnTypes = columnTypes;
         this.arrays = ThreadLocal.withInitial(() -> new Set2Count.ArrayCounts(reader.maxDoc()));
     }
 
     @Override
     public String name() {
-        return "MergeOpt" + tieBreaker.suffix();
+        return "MergeOpt" + tieBreaker.suffix() + (columnTypes != null ? "-SameType" : "");
     }
 
     @Override
@@ -64,8 +72,10 @@ public final class MergeOptSearcher implements JoinSearcher {
         }
 
         int[] excluded = IndexLookups.excludedDocs(reader, excludeTableId);
+        byte queryType = columnTypes == null ? -1 : (byte) ColumnType.ofValues(queryTokens).ordinal();
         Set2Count.ArrayCounts set2count = arrays.get();
-        long postingsRead = executeWithPruning(terms, leaves, dictionaries, excluded, k, set2count);
+        long postingsRead = executeWithPruning(terms, leaves, dictionaries, excluded, k,
+                set2count, columnTypes, queryType);
         set2count.exclude(excluded);
         List<TopK.Hit> top = set2count.top(k, tieBreaker, columnSizes);
         int candidates = set2count.size();
@@ -101,11 +111,13 @@ public final class MergeOptSearcher implements JoinSearcher {
 
     private static long executeWithPruning(List<QueryTerm> terms, List<LeafReaderContext> leaves,
                                            List<TermsEnum> dictionaries, int[] excluded, int k,
-                                           Set2Count.ArrayCounts set2count) throws IOException {
+                                           Set2Count.ArrayCounts set2count, byte[] columnTypes,
+                                           byte queryType) throws IOException {
         long postingsRead = 0;
         int m = terms.size();
         for (int i = 0; i < m; i++) {
-            postingsRead += IndexLookups.scanFullTerm(terms.get(i).term(), leaves, dictionaries, set2count);
+            postingsRead += IndexLookups.scanFullTerm(terms.get(i).term(), leaves, dictionaries,
+                    set2count, columnTypes, queryType);
             int scanned = i + 1;
             int rem = m - scanned;
             // Invariante: dopo scanned liste ogni documento ha count <= scanned; tau > rem è possibile solo se scanned > rem

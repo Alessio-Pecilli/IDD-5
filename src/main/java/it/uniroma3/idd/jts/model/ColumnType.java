@@ -1,6 +1,6 @@
-package it.uniroma3.idd.jts.stats;
+package it.uniroma3.idd.jts.model;
 
-import java.util.List;
+import java.util.Collection;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -31,7 +31,7 @@ public enum ColumnType {
     }
 
     /** Classifica una colonna dal tipo di maggioranza (a parità: TEXT &gt; NUMERIC &gt; DATE). */
-    public static ColumnType ofValues(List<String> nonNullValues) {
+    public static ColumnType ofValues(Collection<String> nonNullValues) {
         int numeric = 0;
         int date = 0;
         int text = 0;

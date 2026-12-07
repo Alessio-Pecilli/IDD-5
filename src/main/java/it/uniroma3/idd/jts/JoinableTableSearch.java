@@ -7,6 +7,7 @@ import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
 import it.uniroma3.idd.jts.search.MergeListSearcher;
 import it.uniroma3.idd.jts.search.MergeOptSearcher;
 import it.uniroma3.idd.jts.search.SearchResult;
+import it.uniroma3.idd.jts.search.TieBreaker;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
@@ -37,11 +38,30 @@ public final class JoinableTableSearch implements Closeable {
     /** Algoritmo da usare per la ricerca. */
     public enum Algorithm {
         /** MergeList sulle posting list (algoritmo dell'homework). */
-        MERGE_LIST(MergeListSearcher::new),
+        MERGE_LIST(MergeListSearcher::new) {
+            @Override
+            JoinSearcher create(IndexReader reader, TieBreaker tieBreaker, boolean sameType) throws IOException {
+                return new MergeListSearcher(reader, MergeListSearcher.Counts.ARRAY, tieBreaker, sameType);
+            }
+        },
         /** MergeOpt: variante esatta con ordinamento per docFreq crescente e upper-bound pruning. */
-        MERGE_OPT(MergeOptSearcher::new),
+        MERGE_OPT(MergeOptSearcher::new) {
+            @Override
+            JoinSearcher create(IndexReader reader, TieBreaker tieBreaker, boolean sameType) throws IOException {
+                return new MergeOptSearcher(reader, tieBreaker, sameType);
+            }
+        },
         /** BooleanQuery di Lucene con clausole a score costante (baseline). */
-        LUCENE(LuceneQuerySearcher::new);
+        LUCENE(LuceneQuerySearcher::new) {
+            @Override
+            JoinSearcher create(IndexReader reader, TieBreaker tieBreaker, boolean sameType) {
+                if (tieBreaker != TieBreaker.DOC_ID || sameType) {
+                    throw new IllegalArgumentException(
+                            "Lucene baseline supporta solo tie-break docid senza --same-type");
+                }
+                return new LuceneQuerySearcher(reader);
+            }
+        };
 
         private final Function<IndexReader, JoinSearcher> factory;
 
@@ -52,6 +72,8 @@ public final class JoinableTableSearch implements Closeable {
         JoinSearcher create(IndexReader reader) {
             return factory.apply(reader);
         }
+
+        abstract JoinSearcher create(IndexReader reader, TieBreaker tieBreaker, boolean sameType) throws IOException;
 
         /** Converte il nome testuale dell'algoritmo ({@code mergelist}, {@code mergeopt}, {@code lucene}). */
         public static Algorithm parse(String name) {
@@ -117,6 +139,11 @@ public final class JoinableTableSearch implements Closeable {
         return searchers.get(algorithm);
     }
 
+    /** @return un searcher configurato con {@link TieBreaker} e filtro opzionale {@code sameType} */
+    public JoinSearcher searcher(Algorithm algorithm, TieBreaker tieBreaker, boolean sameType) throws IOException {
+        return algorithm.create(reader, tieBreaker, sameType);
+    }
+
     /** Normalizza dei valori grezzi nell'insieme di token Q. */
     public Set<String> tokens(Collection<String> rawValues) {
         return normalizer.normalizeAll(rawValues);
@@ -134,12 +161,17 @@ public final class JoinableTableSearch implements Closeable {
      * @return vuoto se la colonna non esiste o se l'indice non memorizza i token
      */
     public Optional<SearchResult> searchByColumn(String columnId, int k, Algorithm algorithm) throws IOException {
+        return searchByColumn(columnId, k, searcher(algorithm));
+    }
+
+    /** Variante di {@link #searchByColumn(String, int, Algorithm)} con un {@link JoinSearcher} configurato. */
+    public Optional<SearchResult> searchByColumn(String columnId, int k, JoinSearcher searcher) throws IOException {
         Optional<Document> doc = storedColumn(columnId);
         if (doc.isEmpty() || doc.get().get(IndexFields.TOKENS) == null) {
             return Optional.empty();
         }
         Set<String> tokens = IndexFields.decodeTokens(doc.get().get(IndexFields.TOKENS));
-        return Optional.of(searcher(algorithm).search(tokens, k, doc.get().get(IndexFields.TABLE)));
+        return Optional.of(searcher.search(tokens, k, doc.get().get(IndexFields.TABLE)));
     }
 
     /** @return i token memorizzati della colonna, se presenti */
