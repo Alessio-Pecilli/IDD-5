@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
 
 /**
@@ -60,6 +61,7 @@ public final class ColumnIndexWriter implements Closeable {
     private final ValueNormalizer normalizer;
     private final int minDistinctValues;
     private final boolean storeTokens;
+    private boolean freshIndex;
 
     /**
      * @param directory         directory Lucene in cui scrivere
@@ -74,6 +76,7 @@ public final class ColumnIndexWriter implements Closeable {
         this.normalizer = Objects.requireNonNull(normalizer);
         this.minDistinctValues = Math.max(1, minDistinctValues);
         this.storeTokens = storeTokens;
+        this.freshIndex = create;
         IndexWriterConfig config = new IndexWriterConfig()
                 .setOpenMode(create ? IndexWriterConfig.OpenMode.CREATE : IndexWriterConfig.OpenMode.CREATE_OR_APPEND)
                 .setRAMBufferSizeMB(256);
@@ -91,6 +94,68 @@ public final class ColumnIndexWriter implements Closeable {
      * @return numero di colonne effettivamente indicizzate
      */
     public int addTable(Table table) throws IOException {
+        freshIndex = false;
+        return indexTable(table, false);
+    }
+
+    /**
+     * Indicizza tutte le tabelle di una sorgente ed effettua il commit (single-thread).
+     *
+     * @param limit    numero massimo di tabelle da leggere ({@code <= 0} = tutte)
+     * @param progress callback invocata ogni {@link #PROGRESS_STEP} tabelle con il numero di tabelle lette
+     * @return statistiche dell'indicizzazione
+     */
+    public IndexingReport addAll(TableSource source, long limit, LongConsumer progress) throws IOException {
+        return addAll(source, limit, 1, progress);
+    }
+
+    /**
+     * Indicizza tutte le tabelle di una sorgente con {@code threads} worker ed effettua il commit.
+     * Su indice nuovo usa {@code addDocuments} (bulk senza delete-by-term).
+     */
+    public IndexingReport addAll(TableSource source, long limit, int threads, LongConsumer progress)
+            throws IOException {
+        if (threads < 1) {
+            throw new IllegalArgumentException("threads deve essere >= 1: " + threads);
+        }
+        long start = System.nanoTime();
+        AtomicLong columns = new AtomicLong();
+        boolean bulk = freshIndex;
+        freshIndex = false;
+        long tables;
+        if (threads == 1) {
+            tables = source.forEach(limit, PROGRESS_STEP, progress,
+                    table -> columns.addAndGet(indexTable(table, bulk)));
+        } else {
+            try (ParallelIndexer indexer = new ParallelIndexer(threads)) {
+                tables = source.forEach(limit, PROGRESS_STEP, progress,
+                        table -> indexer.submit(() -> columns.addAndGet(indexTable(table, bulk))));
+                indexer.await();
+            }
+        }
+        commit();
+        return new IndexingReport(tables, columns.get(), System.nanoTime() - start);
+    }
+
+    /** Rimuove dall'indice tutte le colonne della tabella indicata. */
+    public void deleteTable(String tableId) throws IOException {
+        freshIndex = false;
+        writer.deleteDocuments(new Term(IndexFields.TABLE, tableId));
+    }
+
+    private int indexTable(Table table, boolean bulk) throws IOException {
+        List<Document> docs = toDocuments(table);
+        if (bulk) {
+            if (!docs.isEmpty()) {
+                writer.addDocuments(docs);
+            }
+        } else {
+            writer.updateDocuments(new Term(IndexFields.TABLE, table.id()), docs);
+        }
+        return docs.size();
+    }
+
+    private List<Document> toDocuments(Table table) {
         List<Document> docs = new ArrayList<>();
         for (Column column : table.columns()) {
             Set<String> tokens = IndexFields.indexableTokens(column, normalizer);
@@ -98,28 +163,7 @@ public final class ColumnIndexWriter implements Closeable {
                 docs.add(toDocument(table, column, tokens));
             }
         }
-        writer.updateDocuments(new Term(IndexFields.TABLE, table.id()), docs);
-        return docs.size();
-    }
-
-    /**
-     * Indicizza tutte le tabelle di una sorgente ed effettua il commit.
-     *
-     * @param limit    numero massimo di tabelle da leggere ({@code <= 0} = tutte)
-     * @param progress callback invocata ogni {@link #PROGRESS_STEP} tabelle con il numero di tabelle lette
-     * @return statistiche dell'indicizzazione
-     */
-    public IndexingReport addAll(TableSource source, long limit, LongConsumer progress) throws IOException {
-        long start = System.nanoTime();
-        long[] columns = new long[1];
-        long tables = source.forEach(limit, PROGRESS_STEP, progress, table -> columns[0] += addTable(table));
-        commit();
-        return new IndexingReport(tables, columns[0], System.nanoTime() - start);
-    }
-
-    /** Rimuove dall'indice tutte le colonne della tabella indicata. */
-    public void deleteTable(String tableId) throws IOException {
-        writer.deleteDocuments(new Term(IndexFields.TABLE, tableId));
+        return docs;
     }
 
     /** Rende visibili ai lettori le modifiche effettuate. */

@@ -22,6 +22,7 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ColumnIndexWriterTest {
@@ -129,6 +130,67 @@ class ColumnIndexWriterTest {
         try (DirectoryReader reader = DirectoryReader.open(dir)) {
             assertEquals(tables.size(), reader.numDocs(), "la seconda passata fa upsert");
             assertFalse(reader.hasDeletions() && reader.numDocs() != tables.size());
+        }
+    }
+
+    @Test
+    void parallelBulkIndexingSkipsEmptyTablesAndRejectsInvalidThreads() throws IOException {
+        List<Table> tables = new ArrayList<>();
+        tables.add(new Table("empty", "ctx", 1, List.of(new Column("empty", 0, "h", List.of("-")))));
+        for (int i = 0; i < 50; i++) {
+            tables.add(TestData.singleColumn("p" + i, "v" + (i % 5)));
+        }
+        Directory dir = new ByteBuffersDirectory();
+        try (ColumnIndexWriter w = new ColumnIndexWriter(dir, Normalizers.standard())) {
+            assertThrows(IllegalArgumentException.class, () -> w.addAll(TableSource.of(tables), 0, 0, n -> { }));
+            ColumnIndexWriter.IndexingReport r = w.addAll(TableSource.of(tables), 0, 2, n -> { });
+            assertEquals(51, r.tables());
+            assertEquals(50, r.columns());
+        }
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+            assertEquals(50, reader.numDocs());
+        }
+    }
+
+    @Test
+    void parallelIndexerPropagatesWorkerErrorsAndInterruptions() throws Exception {
+        try (ParallelIndexer p = new ParallelIndexer(1)) {
+            p.submit(() -> {
+                throw new IOException("io-boom");
+            });
+            // attende completamento worker per esercitare rethrowIfFailed dentro submit e dentro await
+            Thread.sleep(50);
+            assertThrows(IOException.class, () -> p.submit(() -> { }));
+            assertThrows(IOException.class, p::await);
+        }
+        try (ParallelIndexer p = new ParallelIndexer(1)) {
+            p.submit(() -> {
+                throw new IllegalStateException("rt-boom");
+            });
+            assertThrows(IllegalStateException.class, p::await);
+        }
+        try (ParallelIndexer p = new ParallelIndexer(1)) {
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(IOException.class, () -> p.submit(() -> { }));
+            } finally {
+                Thread.interrupted();
+            }
+        }
+        try (ParallelIndexer p = new ParallelIndexer(1)) {
+            Thread caller = Thread.currentThread();
+            p.submit(() -> {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException ignored) {
+                }
+                caller.interrupt();
+            });
+            try {
+                assertThrows(IOException.class, p::await);
+            } finally {
+                Thread.interrupted();
+            }
         }
     }
 }

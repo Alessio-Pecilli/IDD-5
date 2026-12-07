@@ -49,7 +49,7 @@ public final class Main {
               stats   --data <file|dir> --out <dir> [--limit N]
                       statistiche del dataset (righe, colonne, nulli, valori distinti, tipi, ...)
               index   --data <file|dir> --index <dir> [--limit N] [--min-distinct 1]
-                      [--append] [--no-tokens] [--merge] [--out <dir>]
+                      [--append] [--no-tokens] [--threads 1] [--merge] [--out <dir>]
                       costruisce (o aggiorna) l'indice invertito valore -> colonne
               index-stats --index <dir> --out <dir> [--top 50]
                       dizionario e distribuzione delle lunghezze delle posting list
@@ -129,12 +129,13 @@ public final class Main {
     private void index(Args args, ValueNormalizer normalizer) throws IOException {
         TableSource source = TableSource.open(args.path("data"));
         Path indexDir = args.path("index");
+        int threads = args.intValue("threads", 1);
         ColumnIndexWriter.IndexingReport report;
         long mergeStart;
         try (Directory dir = FSDirectory.open(indexDir);
              ColumnIndexWriter writer = new ColumnIndexWriter(dir, normalizer, !args.flag("append"),
                      args.intValue("min-distinct", 1), !args.flag("no-tokens"))) {
-            report = writer.addAll(source, args.longValue("limit", 0), printer::progress);
+            report = writer.addAll(source, args.longValue("limit", 0), threads, printer::progress);
             mergeStart = System.nanoTime();
             if (args.flag("merge")) {
                 writer.forceMerge();
@@ -149,6 +150,7 @@ public final class Main {
             Map<String, Object> r = new LinkedHashMap<>();
             r.put("tables", report.tables());
             r.put("columns", report.columns());
+            r.put("threads", threads);
             r.put("indexingSeconds", report.elapsedNanos() / 1e9);
             r.put("forceMergeSeconds", mergeSeconds);
             r.put("indexBytes", bytes);

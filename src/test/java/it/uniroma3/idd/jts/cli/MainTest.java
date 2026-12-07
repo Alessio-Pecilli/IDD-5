@@ -114,11 +114,12 @@ class MainTest {
     @Test
     void indexAppendMergeAndIndexStats() throws IOException {
         Path outDir = tmp.resolve("out");
-        buildIndex("--out", outDir.toString(), "--merge", "--min-distinct", "2");
+        buildIndex("--out", outDir.toString(), "--merge", "--min-distinct", "2", "--threads", "2");
         assertTrue(out().contains("Indicizzate"));
         JsonNode json = Reports.JSON.readTree(outDir.resolve("indexing.json").toFile());
         assertEquals(6, json.get("tables").asInt());
         assertEquals(2, json.get("minDistinct").asInt());
+        assertEquals(2, json.get("threads").asInt());
 
         buildIndex("--append", "--no-tokens");
         assertFalse(out().contains("Report"));
