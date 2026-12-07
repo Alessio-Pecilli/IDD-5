@@ -14,7 +14,10 @@ interface Set2Count {
     /** Incrementa il contatore della colonna. */
     void increment(int doc);
 
-    /** @return numero di colonne candidate */
+    /** Rimuove dai candidati i {@code docId} appartenenti alla tabella esclusa. */
+    void exclude(int[] docs);
+
+    /** @return numero di colonne candidate (al netto delle escluse) */
     int size();
 
     /** @return i k candidati migliori, ordinati secondo {@link TopK#RANKING} */
@@ -34,6 +37,13 @@ interface Set2Count {
         }
 
         @Override
+        public void exclude(int[] docs) {
+            for (int doc : docs) {
+                counts.remove(doc);
+            }
+        }
+
+        @Override
         public int size() {
             return counts.size();
         }
@@ -46,14 +56,18 @@ interface Set2Count {
         }
     }
 
-    /** set2count come array denso di contatori riutilizzato + elenco dei docId toccati. */
+    /**
+     * set2count come array denso {@code short[]} riutilizzato (metà memoria rispetto a {@code int[]},
+     * fino a 65.535 token distinti per query) + elenco dei docId toccati.
+     */
     final class ArrayCounts implements Set2Count {
-        private final int[] counts;
+        private final short[] counts;
         private int[] touched = new int[1024];
         private int n;
+        private int excluded;
 
         ArrayCounts(int maxDoc) {
-            counts = new int[maxDoc];
+            counts = new short[maxDoc];
         }
 
         @Override
@@ -67,15 +81,29 @@ interface Set2Count {
         }
 
         @Override
+        public void exclude(int[] docs) {
+            for (int doc : docs) {
+                if (counts[doc] != 0) {
+                    counts[doc] = 0;
+                    excluded++;
+                }
+            }
+        }
+
+        @Override
         public int size() {
-            return n;
+            return n - excluded;
         }
 
         @Override
         public List<TopK.Hit> top(int k) {
             TopK top = new TopK(k);
             for (int i = 0; i < n; i++) {
-                top.offer(touched[i], counts[touched[i]]);
+                int doc = touched[i];
+                int c = Short.toUnsignedInt(counts[doc]);
+                if (c > 0) {
+                    top.offer(doc, c);
+                }
             }
             return top.results();
         }
@@ -86,6 +114,7 @@ interface Set2Count {
                 counts[touched[i]] = 0;
             }
             n = 0;
+            excluded = 0;
         }
     }
 }

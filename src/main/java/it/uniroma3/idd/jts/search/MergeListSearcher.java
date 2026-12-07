@@ -11,7 +11,7 @@ import org.apache.lucene.util.BytesRef;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -50,6 +50,8 @@ public final class MergeListSearcher implements JoinSearcher {
         abstract Set2Count acquire(ThreadLocal<Set2Count.ArrayCounts> arrays);
     }
 
+    private static final int[] NO_EXCLUDED = new int[0];
+
     private final IndexReader reader;
     private final Counts counts;
     private final ThreadLocal<Set2Count.ArrayCounts> arrays;
@@ -74,7 +76,7 @@ public final class MergeListSearcher implements JoinSearcher {
     public SearchResult search(Set<String> queryTokens, int k, String excludeTableId) throws IOException {
         TopK.checkK(k);
         long start = System.nanoTime();
-        Set<Integer> excluded = excludeTableId == null ? Set.of() : docsWithTerm(reader, IndexFields.TABLE, excludeTableId);
+        int[] excluded = excludeTableId == null ? NO_EXCLUDED : docsWithTerm(reader, IndexFields.TABLE, excludeTableId);
         List<LeafReaderContext> leaves = reader.leaves();
         List<TermsEnum> dictionaries = dictionaries(leaves);
 
@@ -82,13 +84,14 @@ public final class MergeListSearcher implements JoinSearcher {
         int tokensFound = 0;
         long postingsRead = 0;
         for (String token : queryTokens) {
-            long read = scanTerm(new BytesRef(token), leaves, dictionaries, excluded, set2count);
+            long read = scanTerm(new BytesRef(token), leaves, dictionaries, set2count);
             if (read >= 0) {
                 tokensFound++;
                 postingsRead += read;
             }
         }
 
+        set2count.exclude(excluded);
         List<TopK.Hit> top = set2count.top(k);
         int candidates = set2count.size();
         set2count.reset();
@@ -110,7 +113,7 @@ public final class MergeListSearcher implements JoinSearcher {
 
     /** @return postings letti (>= 0) se il termine esiste in almeno un segmento, -1 altrimenti */
     private static long scanTerm(BytesRef term, List<LeafReaderContext> leaves, List<TermsEnum> dictionaries,
-                                 Set<Integer> excluded, Set2Count set2count) throws IOException {
+                                 Set2Count set2count) throws IOException {
         boolean exists = false;
         long read = 0;
         PostingsEnum postings = null;
@@ -128,18 +131,16 @@ public final class MergeListSearcher implements JoinSearcher {
                     continue;
                 }
                 read++;
-                int global = leaf.docBase + doc;
-                if (!excluded.contains(global)) {
-                    set2count.increment(global);
-                }
+                set2count.increment(leaf.docBase + doc);
             }
         }
         return exists ? read : -1;
     }
 
     /** @return docId globali (vivi) dei documenti che contengono il termine {@code field:value} */
-    static Set<Integer> docsWithTerm(IndexReader reader, String field, String value) throws IOException {
-        Set<Integer> docs = new HashSet<>();
+    static int[] docsWithTerm(IndexReader reader, String field, String value) throws IOException {
+        int[] docs = new int[8];
+        int n = 0;
         BytesRef term = new BytesRef(value);
         for (LeafReaderContext leaf : reader.leaves()) {
             TermsEnum te = Terms.getTerms(leaf.reader(), field).iterator();
@@ -150,10 +151,13 @@ public final class MergeListSearcher implements JoinSearcher {
             PostingsEnum pe = te.postings(null, PostingsEnum.NONE);
             for (int doc = pe.nextDoc(); doc != NO_MORE_DOCS; doc = pe.nextDoc()) {
                 if (live == null || live.get(doc)) {
-                    docs.add(leaf.docBase + doc);
+                    if (n == docs.length) {
+                        docs = Arrays.copyOf(docs, n * 2);
+                    }
+                    docs[n++] = leaf.docBase + doc;
                 }
             }
         }
-        return docs;
+        return n == 0 ? NO_EXCLUDED : Arrays.copyOf(docs, n);
     }
 }

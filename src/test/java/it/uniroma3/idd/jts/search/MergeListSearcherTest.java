@@ -113,6 +113,18 @@ class MergeListSearcherTest {
             SearchResult none = new MergeListSearcher(reader).search(q("Roma"), 2, "does-not-exist");
             assertEquals(2, none.hits().size());
         }
+        // tabella con più di 8 colonne per esercitare la crescita del buffer in docsWithTerm
+        List<it.uniroma3.idd.jts.model.Column> wideCols = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            wideCols.add(new it.uniroma3.idd.jts.model.Column("WIDE", i, "c" + i, List.of("Roma", "v" + i)));
+        }
+        Table wide = new Table("WIDE", "ctx", 2, wideCols);
+        Table other = TestData.singleColumn("OTHER", "Roma");
+        try (Directory dir = index(List.of(wide, other)); DirectoryReader reader = DirectoryReader.open(dir)) {
+            SearchResult r = new MergeListSearcher(reader).search(q("Roma"), 5, "WIDE");
+            assertEquals(List.of("OTHER"), r.hits().stream().map(JoinResult::tableId).toList());
+            assertEquals(1, r.candidates());
+        }
     }
 
     @Test
