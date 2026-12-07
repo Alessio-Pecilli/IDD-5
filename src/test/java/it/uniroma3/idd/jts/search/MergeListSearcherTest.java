@@ -143,10 +143,13 @@ class MergeListSearcherTest {
         try (DirectoryReader reader = DirectoryReader.open(dir)) {
             assertTrue(reader.leaves().size() > 1);
             for (JoinSearcher s : List.of(new MergeListSearcher(reader),
-                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP), new LuceneQuerySearcher(reader))) {
+                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP),
+                    new MergeOptSearcher(reader), new LuceneQuerySearcher(reader))) {
                 SearchResult r = s.search(q("Roma", "La Spezia", "Milano"), 3);
                 assertEquals(List.of("X1", "X11", "X45"), r.hits().stream().map(JoinResult::tableId).toList(), s.name());
-                assertEquals(21, r.postingsRead() - (s instanceof LuceneQuerySearcher ? 3 : 0), s.name());
+                if (!(s instanceof MergeOptSearcher)) {
+                    assertEquals(21, r.postingsRead() - (s instanceof LuceneQuerySearcher ? 3 : 0), s.name());
+                }
                 assertEquals(3, s.search(q("Roma", "La Spezia", "Milano"), 3, "X73").hits().size(), s.name());
                 SearchResult excluded = s.search(q("Roma"), 10, "X1");
                 assertTrue(excluded.hits().stream().noneMatch(h -> h.tableId().equals("X1")));
@@ -164,7 +167,8 @@ class MergeListSearcherTest {
         try (Directory dir = index(tables); DirectoryReader reader = DirectoryReader.open(dir)) {
             assertEquals(brute.size(), reader.numDocs());
             List<JoinSearcher> searchers = List.of(new MergeListSearcher(reader),
-                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP), new LuceneQuerySearcher(reader));
+                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP),
+                    new MergeOptSearcher(reader), new LuceneQuerySearcher(reader));
             Random rnd = new Random(seed);
             for (int i = 0; i < 40; i++) {
                 Set<String> query = new LinkedHashSet<>();
@@ -179,7 +183,11 @@ class MergeListSearcherTest {
                     SearchResult actual = s.search(query, k, exclude);
                     assertEquals(expected.hits(), actual.hits(), s.name() + " query " + query);
                     assertEquals(expected.tokensFound(), actual.tokensFound(), s.name());
-                    assertEquals(expected.postingsRead(), actual.postingsRead(), s.name());
+                    if (s instanceof MergeOptSearcher) {
+                        assertTrue(actual.postingsRead() <= expected.postingsRead(), s.name());
+                    } else {
+                        assertEquals(expected.postingsRead(), actual.postingsRead(), s.name());
+                    }
                 }
                 assertEquals(expected.candidates(),
                         searchers.getFirst().search(query, k, exclude).candidates());
@@ -202,6 +210,120 @@ class MergeListSearcherTest {
                 Normalizers.standard(), 4);
         assertEquals(List.of("X1#0", "X73#0"),
                 new ArrayList<>(strict.search(q("Roma"), 5).hits().stream().map(JoinResult::columnId).toList()));
+    }
+
+    @Test
+    void mergeOptPrunesLongPostingListsWithExactResults() throws IOException {
+        List<Table> tables = new ArrayList<>();
+        // 3 tabelle ad alto overlap sui token rari r1, r2, r3
+        tables.add(TestData.singleColumn("TOP1", "r1", "r2", "r3", "common"));
+        tables.add(TestData.singleColumn("TOP2", "r1", "r2", "r3"));
+        tables.add(TestData.singleColumn("TOP3", "r1", "r2", "r3", "common"));
+        // 50 tabelle che contengono solo il token iper-frequente "common"
+        for (int i = 0; i < 50; i++) {
+            tables.add(TestData.singleColumn("NOISE" + i, "common", "x" + i));
+        }
+        try (Directory dir = index(tables); DirectoryReader reader = DirectoryReader.open(dir)) {
+            MergeListSearcher full = new MergeListSearcher(reader);
+            MergeOptSearcher opt = new MergeOptSearcher(reader);
+            assertEquals("MergeOpt", opt.name());
+            Set<String> query = q("r1", "r2", "r3", "common");
+            SearchResult expected = full.search(query, 2);
+            SearchResult actual = opt.search(query, 2);
+            assertEquals(expected.hits(), actual.hits());
+            assertTrue(actual.postingsRead() < expected.postingsRead(),
+                    "MergeOpt deve leggere meno postings di MergeList");
+            assertTrue(opt.search(q("inesistente"), 2).hits().isEmpty());
+            assertTrue(opt.search(Set.of(), 2).hits().isEmpty());
+        }
+    }
+
+    @Test
+    void mergeOptMultiSegmentPruningAndBufferGrowth() throws IOException {
+        Directory dir = new ByteBuffersDirectory();
+        List<Table> seg1 = new ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            List<String> vals = new ArrayList<>();
+            vals.add("heavy");
+            if (i < 2) {
+                vals.addAll(List.of("rare1", "rare2", "rare3", "heavy_early"));
+            }
+            seg1.add(TestData.singleColumn("S1_" + i, vals.toArray(String[]::new)));
+        }
+        List<Table> seg2 = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            seg2.add(TestData.singleColumn("S2_" + i, "heavy_early"));
+        }
+        Table seg3 = TestData.singleColumn("S3_0", "rare1", "rare2", "rare3", "heavy_early", "only_s3");
+        Table seg3Del = TestData.singleColumn("S3_DEL", "rare1", "rare2", "rare3", "heavy");
+
+        try (ColumnIndexWriter w = new ColumnIndexWriter(dir, Normalizers.standard())) {
+            for (Table t : seg1) {
+                w.addTable(t);
+            }
+            w.commit();
+            for (Table t : seg2) {
+                w.addTable(t);
+            }
+            w.commit();
+            w.addTable(seg3);
+            w.addTable(seg3Del);
+            w.commit();
+            w.deleteTable("S3_DEL");
+            w.commit();
+        }
+        try (DirectoryReader reader = DirectoryReader.open(dir)) {
+            MergeListSearcher ml = new MergeListSearcher(reader);
+            MergeOptSearcher opt = new MergeOptSearcher(reader);
+            Set<String> query = new LinkedHashSet<>(List.of("rare1", "rare2", "rare3", "heavy_early", "heavy"));
+            SearchResult expected = ml.search(query, 2, "S1_0");
+            SearchResult actual = opt.search(query, 2, "S1_0");
+            assertEquals(expected.hits(), actual.hits());
+            assertTrue(actual.postingsRead() < expected.postingsRead());
+        }
+        dir.close();
+
+        // 4 segmenti distinti: seg1 (attivi), seg2 (vuoto per active -> start==pos), seg3 (attivo senza "heavy" -> !seekExact), seg4 (dopo ultimo attivo -> pos==active.length)
+        Directory dir4 = new ByteBuffersDirectory();
+        try (ColumnIndexWriter w = new ColumnIndexWriter(dir4, Normalizers.standard())) {
+            w.addTable(TestData.singleColumn("A1", "r1", "r2", "r3", "heavy"));
+            w.addTable(TestData.singleColumn("A2", "r1", "r2", "r3", "heavy"));
+            w.commit();
+            w.addTable(TestData.singleColumn("MID", "other"));
+            w.commit();
+            w.addTable(TestData.singleColumn("A3", "r1", "r2", "r3"));
+            w.commit();
+            for (int i = 0; i < 30; i++) {
+                w.addTable(TestData.singleColumn("TAIL" + i, "heavy"));
+            }
+            w.commit();
+        }
+        try (DirectoryReader r4 = DirectoryReader.open(dir4)) {
+            assertEquals(4, r4.leaves().size());
+            Set<String> q4 = new LinkedHashSet<>(List.of("r1", "r2", "r3", "heavy"));
+            assertEquals(new MergeListSearcher(r4).search(q4, 2).hits(),
+                    new MergeOptSearcher(r4).search(q4, 2).hits());
+        }
+        dir4.close();
+
+        // > 256 candidati attivi (crescita active[]), > 1024 toccati (crescita touched[]), > 64 token (crescita hist[])
+        List<Table> large = new ArrayList<>();
+        for (int i = 0; i < 1100; i++) {
+            if (i < 300) {
+                large.add(TestData.singleColumn("L" + i, "r1", "r2", "r3", "common0", "common1"));
+            } else {
+                large.add(TestData.singleColumn("L" + i, "common0", "common1"));
+            }
+        }
+        try (Directory largeDir = index(large); DirectoryReader lr = DirectoryReader.open(largeDir)) {
+            Set<String> bigQuery = new LinkedHashSet<>(List.of("r1", "r2", "r3"));
+            for (int t = 0; t < 70; t++) {
+                bigQuery.add("common" + t);
+            }
+            MergeOptSearcher largeOpt = new MergeOptSearcher(lr);
+            MergeListSearcher largeMl = new MergeListSearcher(lr);
+            assertEquals(largeMl.search(bigQuery, 5).hits(), largeOpt.search(bigQuery, 5).hits());
+        }
     }
 
     @Test

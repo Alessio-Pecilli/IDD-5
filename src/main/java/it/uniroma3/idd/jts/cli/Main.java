@@ -54,7 +54,7 @@ public final class Main {
               index-stats --index <dir> --out <dir> [--top 50]
                       dizionario e distribuzione delle lunghezze delle posting list
               search  --index <dir> (--values "a|b|c" | --column <tableId#i> | --csv <file> --col <i>)
-                      [--k 10] [--algo mergelist|lucene]
+                      [--k 10] [--algo mergelist|mergeopt|lucene]
                       top-k colonne joinabili
               eval    --index <dir> --out <dir> [--queries 1000] [--k 10] [--min-size 5]
                       [--max-size 1000000] [--seed 42] [--warmup 50] [--data <file|dir> --subset 20000]

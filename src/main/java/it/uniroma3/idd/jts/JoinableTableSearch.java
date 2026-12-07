@@ -5,6 +5,7 @@ import it.uniroma3.idd.jts.normalize.ValueNormalizer;
 import it.uniroma3.idd.jts.search.JoinSearcher;
 import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
 import it.uniroma3.idd.jts.search.MergeListSearcher;
+import it.uniroma3.idd.jts.search.MergeOptSearcher;
 import it.uniroma3.idd.jts.search.SearchResult;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.DirectoryReader;
@@ -37,6 +38,8 @@ public final class JoinableTableSearch implements Closeable {
     public enum Algorithm {
         /** MergeList sulle posting list (algoritmo dell'homework). */
         MERGE_LIST(MergeListSearcher::new),
+        /** MergeOpt: variante esatta con ordinamento per docFreq crescente e upper-bound pruning. */
+        MERGE_OPT(MergeOptSearcher::new),
         /** BooleanQuery di Lucene con clausole a score costante (baseline). */
         LUCENE(LuceneQuerySearcher::new);
 
@@ -50,10 +53,11 @@ public final class JoinableTableSearch implements Closeable {
             return factory.apply(reader);
         }
 
-        /** Converte il nome testuale dell'algoritmo ({@code mergelist}, {@code ml}, {@code lucene}). */
+        /** Converte il nome testuale dell'algoritmo ({@code mergelist}, {@code mergeopt}, {@code lucene}). */
         public static Algorithm parse(String name) {
             return switch (name.toLowerCase(Locale.ROOT)) {
                 case "mergelist", "merge-list", "ml" -> MERGE_LIST;
+                case "mergeopt", "merge-opt", "opt" -> MERGE_OPT;
                 case "lucene" -> LUCENE;
                 default -> throw new IllegalArgumentException("Algoritmo sconosciuto: " + name);
             };

@@ -9,6 +9,7 @@ import it.uniroma3.idd.jts.search.BruteForceSearcher;
 import it.uniroma3.idd.jts.search.JoinSearcher;
 import it.uniroma3.idd.jts.search.LuceneQuerySearcher;
 import it.uniroma3.idd.jts.search.MergeListSearcher;
+import it.uniroma3.idd.jts.search.MergeOptSearcher;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.Directory;
@@ -68,12 +69,13 @@ public final class EvaluationSuite {
 
             JoinSearcher mergeList = new MergeListSearcher(reader);
             JoinSearcher mergeListHash = new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP);
+            JoinSearcher mergeOpt = new MergeOptSearcher(reader);
             JoinSearcher lucene = new LuceneQuerySearcher(reader);
-            List<JoinSearcher> allSearchers = List.of(mergeList, mergeListHash, lucene);
+            List<JoinSearcher> allSearchers = List.of(mergeList, mergeListHash, mergeOpt, lucene);
 
-            log.accept("[1/4] Correttezza: MergeList vs Lucene BooleanQuery sull'indice completo");
+            log.accept("[1/4] Correttezza: MergeList & MergeOpt vs Lucene BooleanQuery sull'indice completo");
             addReport(all, csvFiles, "correctnessFullIndex", "correctness-full.csv",
-                    Experiments.correctness(lucene, List.of(mergeList, mergeListHash), queries, config.k()));
+                    Experiments.correctness(lucene, List.of(mergeList, mergeListHash, mergeOpt), queries, config.k()));
 
             log.accept("[2/4] Efficienza");
             addReport(all, csvFiles, "efficiency", "efficiency.csv",
@@ -110,6 +112,7 @@ public final class EvaluationSuite {
                 Experiments.Report c = Experiments.correctness(brute,
                         List.of(new MergeListSearcher(reader),
                                 new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP),
+                                new MergeOptSearcher(reader),
                                 new LuceneQuerySearcher(reader)),
                         queries, config.k());
                 csvFiles.add(new CsvFile("correctness-bruteforce.csv", c.csvHeader(), c.rows()));

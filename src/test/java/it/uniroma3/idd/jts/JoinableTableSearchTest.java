@@ -109,6 +109,8 @@ class JoinableTableSearchTest {
 
     @Test
     void openingAMissingIndexFails() throws IOException {
+        assertEquals(Algorithm.MERGE_OPT, Algorithm.parse("mergeopt"));
+        assertEquals(Algorithm.MERGE_OPT, Algorithm.parse("opt"));
         Path empty = Files.createDirectories(tmp.resolve("empty"));
         assertThrows(IOException.class, () -> JoinableTableSearch.open(empty, Normalizers.standard()));
     }
