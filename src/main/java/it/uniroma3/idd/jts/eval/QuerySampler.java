@@ -54,7 +54,7 @@ public final class QuerySampler {
             order[j] = tmp;
         }
         Bits live = MultiBits.getLiveDocs(reader);
-        List<QueryColumn> queries = new ArrayList<>(n);
+        List<QueryColumn> queries = new ArrayList<>(Math.min(n, maxDoc));
         for (int i = 0; i < maxDoc && queries.size() < n; i++) {
             int doc = order[i];
             if (live != null && !live.get(doc)) {

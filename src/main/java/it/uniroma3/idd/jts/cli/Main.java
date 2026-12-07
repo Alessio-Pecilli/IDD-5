@@ -123,7 +123,7 @@ public final class Main {
         TableSource source = TableSource.open(args.path("data"));
         long start = System.nanoTime();
         DatasetStatistics stats = DatasetStatistics.compute(source, normalizer, args.longValue("limit", 0),
-                50_000, n -> out.printf("  ... %,d tabelle%n", n));
+                50_000, this::progress);
         Map<String, Object> report = stats.toReport();
         report.put("elapsedSeconds", seconds(start));
         Path file = Reports.writeJson(args.path("out"), "dataset-stats.json", report);
@@ -132,6 +132,11 @@ public final class Main {
         out.printf(Locale.ROOT, "Righe medie: %.2f  Colonne medie: %.2f  Nulli medi per tabella: %.2f%n",
                 stats.rowsPerTable().mean(), stats.columnsPerTable().mean(), stats.nullsPerTable().mean());
         out.println("Report: " + file);
+    }
+
+    /** Stampa l'avanzamento delle operazioni lunghe. */
+    void progress(long tables) {
+        out.printf("  ... %,d tabelle%n", tables);
     }
 
     // ------------------------------------------------------------------ index
@@ -144,7 +149,7 @@ public final class Main {
         try (Directory dir = FSDirectory.open(indexDir);
              ColumnIndexWriter writer = new ColumnIndexWriter(dir, normalizer, !args.flag("append"),
                      args.intValue("min-distinct", 1), !args.flag("no-tokens"))) {
-            report = writer.addAll(source, args.longValue("limit", 0), n -> out.printf("  ... %,d tabelle%n", n));
+            report = writer.addAll(source, args.longValue("limit", 0), this::progress);
             mergeStart = System.nanoTime();
             if (args.flag("merge")) {
                 writer.forceMerge();
@@ -259,17 +264,16 @@ public final class Main {
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             long seed = 1;
             String line;
+            boolean running = true;
             out.print("jts> ");
-            while ((line = reader.readLine()) != null) {
+            while (running && (line = reader.readLine()) != null) {
                 String cmd = line.strip();
                 int space = cmd.indexOf(' ');
                 String verb = space < 0 ? cmd : cmd.substring(0, space);
                 String arg = space < 0 ? "" : cmd.substring(space + 1).strip();
                 try {
                     switch (verb) {
-                        case "quit", "exit" -> {
-                            return;
-                        }
+                        case "quit", "exit" -> running = false;
                         case "" -> {
                             // riga vuota
                         }
@@ -301,7 +305,9 @@ public final class Main {
                 } catch (IllegalArgumentException e) {
                     out.println("Errore: " + e.getMessage());
                 }
-                out.print("jts> ");
+                if (running) {
+                    out.print("jts> ");
+                }
             }
         }
     }
@@ -353,7 +359,7 @@ public final class Main {
             BruteForceSearcher brute = new BruteForceSearcher(TableSource.of(tables), normalizer, 1);
             try (Directory mem = new ByteBuffersDirectory()) {
                 try (ColumnIndexWriter w = new ColumnIndexWriter(mem, normalizer)) {
-                    w.addAll(TableSource.of(tables), 0, x -> { });
+                    w.addAll(TableSource.of(tables), 0, this::progress);
                 }
                 try (DirectoryReader reader = DirectoryReader.open(mem)) {
                     List<QueryColumn> queries = QuerySampler.sample(reader, Math.min(n, 500), minSize, maxSize, seed);
