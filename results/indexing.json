@@ -2,9 +2,9 @@
   "tables" : 550271,
   "columns" : 2343639,
   "threads" : 4,
-  "indexingSeconds" : 257.391581,
-  "forceMergeSeconds" : 35.4337338,
-  "indexBytes" : 681275660,
+  "indexingSeconds" : 261.3861306,
+  "forceMergeSeconds" : 34.1409583,
+  "indexBytes" : 676492172,
   "normalizer" : "standard",
   "minDistinct" : 1
 }
