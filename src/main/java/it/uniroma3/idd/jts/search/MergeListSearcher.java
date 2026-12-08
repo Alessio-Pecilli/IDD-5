@@ -11,10 +11,8 @@ import org.apache.lucene.util.BytesRef;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -36,18 +34,44 @@ import static org.apache.lucene.search.DocIdSetIterator.NO_MORE_DOCS;
  * <p>Costo: Σ<sub>x ∈ Q ∩ U</sub> L(f<sub>x</sub>), cioè la somma delle lunghezze delle posting
  * list dei token della query, più l'ordinamento dei candidati. L'ordinamento finale usa un
  * heap di dimensione k (O(n log k)); a parità di overlap vince il docId minore.</p>
+ *
+ * <p>{@code set2count} può essere una {@code HashMap} (versione letterale) o un array denso di
+ * contatori riutilizzato tra le query ({@link Counts#ARRAY}, default): stessi risultati, ma senza
+ * boxing né allocazioni per candidato. Se l'indice cambia va creato un nuovo searcher sul nuovo reader.</p>
  */
 public final class MergeListSearcher implements JoinSearcher {
 
-    private final IndexReader reader;
+    /** Implementazione della mappa {@code set2count}. */
+    public enum Counts {
+        /** Array denso di contatori riutilizzato tra le query (default, nessun boxing). */
+        ARRAY,
+        /** {@code HashMap<Integer, int[]>}: la versione letterale dell'algoritmo. */
+        HASH_MAP
+    }
 
+    private final IndexReader reader;
+    private final Counts counts;
+    /** Un array di contatori per thread: il searcher è thread-safe e non rialloca a ogni query. */
+    private final ThreadLocal<Set2Count.ArrayCounts> arrays;
+
+    /** MergeList con {@code set2count} ad array denso. */
     public MergeListSearcher(IndexReader reader) {
+        this(reader, Counts.ARRAY);
+    }
+
+    public MergeListSearcher(IndexReader reader, Counts counts) {
         this.reader = Objects.requireNonNull(reader);
+        this.counts = Objects.requireNonNull(counts);
+        this.arrays = ThreadLocal.withInitial(() -> new Set2Count.ArrayCounts(reader.maxDoc()));
     }
 
     @Override
     public String name() {
-        return "MergeList";
+        return counts == Counts.ARRAY ? "MergeList" : "MergeList-HashMap";
+    }
+
+    private Set2Count newCounts() {
+        return counts == Counts.ARRAY ? arrays.get() : new Set2Count.HashMapCounts();
     }
 
     @Override
@@ -63,7 +87,7 @@ public final class MergeListSearcher implements JoinSearcher {
             dictionaries.add(Terms.getTerms(leaf.reader(), IndexFields.VALUES).iterator());
         }
 
-        Map<Integer, int[]> set2count = new HashMap<>();
+        Set2Count set2count = newCounts();
         int tokensFound = 0;
         long postingsRead = 0;
         PostingsEnum postings = null;
@@ -86,7 +110,7 @@ public final class MergeListSearcher implements JoinSearcher {
                     postingsRead++;
                     int global = leaf.docBase + doc;
                     if (!excluded.contains(global)) {
-                        set2count.computeIfAbsent(global, d -> new int[1])[0]++;
+                        set2count.increment(global);
                     }
                 }
             }
@@ -95,12 +119,14 @@ public final class MergeListSearcher implements JoinSearcher {
             }
         }
 
-        List<TopK.Hit> top = TopK.select(set2count, k);
+        List<TopK.Hit> top = set2count.top(k);
+        int candidates = set2count.size();
+        set2count.reset();
         List<JoinResult> hits = new ArrayList<>(top.size());
         for (TopK.Hit hit : top) {
             hits.add(StoredColumns.toResult(reader, hit.doc(), hit.count(), queryTokens.size()));
         }
-        return new SearchResult(hits, queryTokens.size(), tokensFound, postingsRead, set2count.size(),
+        return new SearchResult(hits, queryTokens.size(), tokensFound, postingsRead, candidates,
                 System.nanoTime() - start);
     }
 

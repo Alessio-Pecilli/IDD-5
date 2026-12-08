@@ -54,13 +54,21 @@ public final class JoinableTableSearch implements Closeable {
     private final ValueNormalizer normalizer;
     private final boolean ownsDirectory;
     private DirectoryReader reader;
+    private MergeListSearcher mergeList;
+    private LuceneQuerySearcher lucene;
 
     private JoinableTableSearch(Directory directory, ValueNormalizer normalizer, boolean ownsDirectory)
             throws IOException {
         this.directory = directory;
         this.normalizer = Objects.requireNonNull(normalizer);
         this.ownsDirectory = ownsDirectory;
-        this.reader = DirectoryReader.open(directory);
+        setReader(DirectoryReader.open(directory));
+    }
+
+    private void setReader(DirectoryReader newReader) {
+        reader = newReader;
+        mergeList = new MergeListSearcher(newReader);
+        lucene = new LuceneQuerySearcher(newReader);
     }
 
     /** Apre l'indice memorizzato nella cartella indicata. */
@@ -86,13 +94,13 @@ public final class JoinableTableSearch implements Closeable {
             return false;
         }
         reader.close();
-        reader = changed;
+        setReader(changed);
         return true;
     }
 
     /** @return il searcher per l'algoritmo richiesto sul reader corrente */
     public JoinSearcher searcher(Algorithm algorithm) {
-        return algorithm == Algorithm.MERGE_LIST ? new MergeListSearcher(reader) : new LuceneQuerySearcher(reader);
+        return algorithm == Algorithm.MERGE_LIST ? mergeList : lucene;
     }
 
     /** Normalizza dei valori grezzi nell'insieme di token Q. */

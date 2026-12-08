@@ -327,19 +327,20 @@ public final class Main {
             List<QueryColumn> queries = QuerySampler.sample(reader, n, minSize, maxSize, seed);
             out.printf("Query campionate: %d (|Q| in [%d, %d])%n", queries.size(), minSize, maxSize);
             JoinSearcher mergeList = new MergeListSearcher(reader);
+            JoinSearcher mergeListHash = new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP);
             JoinSearcher lucene = new LuceneQuerySearcher(reader);
 
             out.println("[1/4] Correttezza: MergeList vs Lucene BooleanQuery sull'indice completo");
-            Experiments.Report c = Experiments.correctness(lucene, List.of(mergeList), queries, k);
+            Experiments.Report c = Experiments.correctness(lucene, List.of(mergeList, mergeListHash), queries, k);
             Reports.writeCsv(outDir, "correctness-full.csv", c.csvHeader(), c.rows());
             all.put("correctnessFullIndex", c.summary());
 
             out.println("[2/4] Efficienza");
-            Experiments.Report e = Experiments.efficiency(List.of(mergeList, lucene), queries, k,
+            Experiments.Report e = Experiments.efficiency(List.of(mergeList, mergeListHash, lucene), queries, k,
                     args.intValue("warmup", 50));
             Reports.writeCsv(outDir, "efficiency.csv", e.csvHeader(), e.rows());
             all.put("efficiency", e.summary());
-            all.put("latencyVsK", Experiments.latencyVsK(List.of(mergeList, lucene),
+            all.put("latencyVsK", Experiments.latencyVsK(List.of(mergeList, mergeListHash, lucene),
                     queries.subList(0, Math.min(200, queries.size())), new int[]{1, 5, 10, 50, 100}));
 
             out.println("[3/4] Efficacia");
@@ -364,7 +365,9 @@ public final class Main {
                 try (DirectoryReader reader = DirectoryReader.open(mem)) {
                     List<QueryColumn> queries = QuerySampler.sample(reader, Math.min(n, 500), minSize, maxSize, seed);
                     Experiments.Report c = Experiments.correctness(brute,
-                            List.of(new MergeListSearcher(reader), new LuceneQuerySearcher(reader)), queries, k);
+                            List.of(new MergeListSearcher(reader),
+                                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP),
+                                    new LuceneQuerySearcher(reader)), queries, k);
                     Reports.writeCsv(outDir, "correctness-bruteforce.csv", c.csvHeader(), c.rows());
                     Map<String, Object> s = new LinkedHashMap<>(c.summary());
                     s.put("tables", tables.size());

@@ -1,6 +1,5 @@
 package it.uniroma3.idd.jts.search;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -34,13 +33,8 @@ final class TopK {
     static List<Hit> select(Map<Integer, int[]> set2count, int k) {
         PriorityQueue<Hit> heap = new PriorityQueue<>(k + 1, RANKING.reversed());
         for (Map.Entry<Integer, int[]> e : set2count.entrySet()) {
-            heap.add(new Hit(e.getKey(), e.getValue()[0]));
-            if (heap.size() > k) {
-                heap.poll();
-            }
+            Set2Count.offer(heap, k, e.getKey(), e.getValue()[0]);
         }
-        List<Hit> result = new ArrayList<>(heap);
-        result.sort(RANKING);
-        return result;
+        return Set2Count.sorted(heap);
     }
 }

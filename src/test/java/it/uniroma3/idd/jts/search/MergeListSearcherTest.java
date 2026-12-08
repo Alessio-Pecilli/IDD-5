@@ -52,6 +52,11 @@ class MergeListSearcherTest {
         try (Directory dir = index(TestData.slideExample()); DirectoryReader reader = DirectoryReader.open(dir)) {
             MergeListSearcher ml = new MergeListSearcher(reader);
             SearchResult r = ml.search(q("Roma", "La Spezia", "Milano", "Vienna"), 4);
+            MergeListSearcher hash = new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP);
+            assertEquals(r.hits(), hash.search(q("Roma", "La Spezia", "Milano", "Vienna"), 4).hits());
+            assertEquals("MergeList-HashMap", hash.name());
+            // il searcher è riutilizzabile: i contatori vengono azzerati tra una query e l'altra
+            assertEquals(r.hits(), ml.search(q("Roma", "La Spezia", "Milano", "Vienna"), 4).hits());
 
             assertEquals(List.of("X1", "X73", "X11", "X45"), r.hits().stream().map(JoinResult::tableId).toList());
             assertEquals(List.of(3, 3, 2, 2), r.hits().stream().map(JoinResult::overlap).toList());
@@ -125,7 +130,8 @@ class MergeListSearcherTest {
         }
         try (DirectoryReader reader = DirectoryReader.open(dir)) {
             assertTrue(reader.leaves().size() > 1);
-            for (JoinSearcher s : List.of(new MergeListSearcher(reader), new LuceneQuerySearcher(reader))) {
+            for (JoinSearcher s : List.of(new MergeListSearcher(reader),
+                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP), new LuceneQuerySearcher(reader))) {
                 SearchResult r = s.search(q("Roma", "La Spezia", "Milano"), 3);
                 assertEquals(List.of("X1", "X11", "X45"), r.hits().stream().map(JoinResult::tableId).toList(), s.name());
                 assertEquals(21, r.postingsRead() - (s instanceof LuceneQuerySearcher ? 3 : 0), s.name());
@@ -145,7 +151,8 @@ class MergeListSearcherTest {
         BruteForceSearcher brute = new BruteForceSearcher(TableSource.of(tables), Normalizers.standard(), 1);
         try (Directory dir = index(tables); DirectoryReader reader = DirectoryReader.open(dir)) {
             assertEquals(brute.size(), reader.numDocs());
-            List<JoinSearcher> searchers = List.of(new MergeListSearcher(reader), new LuceneQuerySearcher(reader));
+            List<JoinSearcher> searchers = List.of(new MergeListSearcher(reader),
+                    new MergeListSearcher(reader, MergeListSearcher.Counts.HASH_MAP), new LuceneQuerySearcher(reader));
             Random rnd = new Random(seed);
             for (int i = 0; i < 40; i++) {
                 Set<String> query = new LinkedHashSet<>();
@@ -190,6 +197,38 @@ class MergeListSearcherTest {
         try (Directory dir = index(TestData.slideExample()); DirectoryReader reader = DirectoryReader.open(dir)) {
             assertEquals("LuceneBooleanQuery", new LuceneQuerySearcher(reader).name());
         }
+    }
+
+    @Test
+    void arrayCountsGrowsTouchedListAndResets() {
+        Set2Count.ArrayCounts counts = new Set2Count.ArrayCounts(5000);
+        assertEquals(5000, counts.capacity());
+        for (int d = 0; d < 3000; d++) {
+            counts.increment(d);
+        }
+        counts.increment(7);
+        assertEquals(3000, counts.size());
+        assertEquals(List.of(new TopK.Hit(7, 2), new TopK.Hit(0, 1)), counts.top(2));
+        counts.reset();
+        assertEquals(0, counts.size());
+        assertTrue(counts.top(3).isEmpty());
+        counts.increment(4);
+        assertEquals(List.of(new TopK.Hit(4, 1)), counts.top(3));
+    }
+
+    @Test
+    void heapKeepsBestCandidatesWithDeterministicTies() {
+        java.util.PriorityQueue<TopK.Hit> heap = new java.util.PriorityQueue<>(TopK.RANKING.reversed());
+        Set2Count.offer(heap, 2, 5, 1);
+        Set2Count.offer(heap, 2, 3, 1);
+        Set2Count.offer(heap, 2, 9, 1);  // pari overlap, docId maggiore: scartato
+        Set2Count.offer(heap, 2, 1, 1);  // pari overlap, docId minore: entra
+        Set2Count.offer(heap, 2, 8, 0);  // overlap minore: scartato
+        Set2Count.offer(heap, 2, 9, 4);  // overlap maggiore: entra
+        assertEquals(List.of(new TopK.Hit(9, 4), new TopK.Hit(1, 1)), Set2Count.sorted(heap));
+        Set2Count none = new Set2Count.HashMapCounts();
+        none.reset();
+        assertEquals(0, none.size());
     }
 
     @Test
