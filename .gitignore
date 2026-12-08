@@ -1,7 +1,9 @@
 target/
 /data/
 /index/
+/toy-index/
 /lucene-index/
+frontend/dist/
 *.tar.gz
 *.json.gz
 .idea/

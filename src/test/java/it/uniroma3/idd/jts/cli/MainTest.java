@@ -3,6 +3,7 @@ package it.uniroma3.idd.jts.cli;
 import com.fasterxml.jackson.databind.JsonNode;
 import it.uniroma3.idd.jts.JoinableTableSearch.Algorithm;
 import it.uniroma3.idd.jts.TestData;
+import it.uniroma3.idd.jts.web.JtsHttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -208,6 +210,25 @@ class MainTest {
         assertEquals(0, run("index", "--data", small.toString(), "--index", index.toString()));
         assertEquals(0, runWithInput("sample\nexit\n", "demo", "--index", index.toString()));
         assertTrue(out().contains("Nessuna colonna campionabile"));
+    }
+
+    @Test
+    void serveCommandStartsAndStopsCleanly() throws IOException {
+        buildIndex();
+        Consumer<JtsHttpServer> previous = Main.awaitServer;
+        Path staticDir = Files.createDirectories(tmp.resolve("dist"));
+        try {
+            Main.awaitServer = server -> assertTrue(server.port() > 0);
+            assertEquals(0, run("serve", "--index", index.toString(), "--port", "0"), err());
+            assertTrue(out().contains("Server HTTP avviato su http://127.0.0.1:"), out());
+            assertFalse(out().contains("frontend:"), out());
+
+            assertEquals(0, run("serve", "--index", index.toString(), "--port", "0",
+                    "--host", "127.0.0.1", "--static", staticDir.toString()), err());
+            assertTrue(out().contains("frontend: " + staticDir), out());
+        } finally {
+            Main.awaitServer = previous;
+        }
     }
 
     @Test

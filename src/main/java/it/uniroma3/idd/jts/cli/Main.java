@@ -14,6 +14,8 @@ import it.uniroma3.idd.jts.search.SearchResult;
 import it.uniroma3.idd.jts.search.TieBreaker;
 import it.uniroma3.idd.jts.stats.DatasetStatistics;
 import it.uniroma3.idd.jts.stats.IndexStatistics;
+import it.uniroma3.idd.jts.web.JtsHttpServer;
+import it.uniroma3.idd.jts.web.SearchApiService;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
@@ -31,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 
@@ -41,6 +44,8 @@ public final class Main {
 
     /** Terminazione del processo (sostituibile nei test). */
     static IntConsumer exit = System::exit;
+    /** Attesa sul ciclo di vita del server HTTP (sostituibile nei test). */
+    static Consumer<JtsHttpServer> awaitServer = JtsHttpServer::awaitShutdown;
 
     static final String USAGE = """
             Joinable Table Search — MergeList su Apache Lucene
@@ -63,6 +68,8 @@ public final class Main {
                       esperimenti di correttezza, efficienza ed efficacia
               demo    --index <dir> [--k 10]
                       sessione interattiva
+              serve   --index <dir> [--port 8080] [--host 127.0.0.1] [--static <dir>]
+                      avvia il server HTTP con API REST (e frontend statico opzionale) per la demo web
               help    questo messaggio
 
             Opzione comune: --normalizer standard|enhanced|lowercase|exact (default: standard)
@@ -99,6 +106,7 @@ public final class Main {
                 case "search" -> search(args, normalizer);
                 case "eval" -> eval(args, normalizer);
                 case "demo" -> demo(args, normalizer);
+                case "serve" -> serve(args, normalizer);
                 case "help", "--help", "-h" -> out.print(USAGE);
                 default -> throw new IllegalArgumentException("Comando sconosciuto: " + args.command());
             }
@@ -235,6 +243,24 @@ public final class Main {
         try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer);
              BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             new DemoSession(jts, printer, out, args.intValue("k", 10)).run(reader);
+        }
+    }
+
+    private void serve(Args args, ValueNormalizer normalizer) throws IOException {
+        Path indexDir = args.path("index");
+        String host = args.get("host", "127.0.0.1");
+        int port = args.intValue("port", 8080);
+        Path staticDir = args.has("static") ? args.path("static") : null;
+        String normName = args.get("normalizer", "standard");
+        try (JoinableTableSearch jts = JoinableTableSearch.open(indexDir, normalizer);
+             JtsHttpServer server = new JtsHttpServer(
+                     new SearchApiService(jts, indexDir.toAbsolutePath().normalize().getFileName().toString(), normName),
+                     host, port, staticDir)) {
+            server.start();
+            out.printf(Locale.ROOT, "Server HTTP avviato su %s (indice: %,d colonne%s)%n",
+                    server.baseUrl(), jts.numColumns(),
+                    staticDir == null ? "" : ", frontend: " + staticDir);
+            awaitServer.accept(server);
         }
     }
 }
