@@ -177,7 +177,7 @@ class MainTest {
     void interactiveDemo() {
         buildIndex();
         String script = String.join("\n",
-                "", "values Roma | Milano", "k 2", "algo lucene", "column weather#0", "column nope#0",
+                "", "values Roma | Milano", "use 1", "use 9", "use 0", "k 2", "algo lucene", "column weather#0", "column nope#0",
                 "sample", "algo boh", "k x", "ciao", "quit", "values never-reached") + "\n";
         assertEquals(0, runWithInput(script, "demo", "--index", index.toString()));
         String o = out();
@@ -187,6 +187,8 @@ class MainTest {
         assertTrue(o.contains("Colonna query:"));
         assertTrue(o.contains("Errore: Algoritmo sconosciuto"));
         assertTrue(o.contains("Comando sconosciuto: ciao"));
+        assertTrue(o.contains("Errore: Nessun risultato numero 9"));
+        assertTrue(o.contains("Colonna query: italian_cities#0") || o.contains("Colonna query: airports#1"), o);
         assertEquals(0, runWithInput("x", "demo", "--index", index.toString()), "termina anche a fine input");
     }
 
@@ -208,6 +210,10 @@ class MainTest {
         main.progress(12345);
         assertTrue(out().contains("12,345") || out().contains("12.345"), out());
         assertEquals("abc", Main.abbreviate("abc", 3));
+        assertEquals("Page ref=1_2#0", Main.displayId("http://dbpedia.org/resource/Page?dbpv=2016-10&nif=table&ref=1_2#0"));
+        assertEquals("Page#3", Main.displayId("https://example.org/x/Page#3"));
+        assertEquals("plain#1", Main.displayId("plain#1"));
+        assertEquals("u#1", Main.displayId("http://a/b/u#1"));
         assertEquals("ab…", Main.abbreviate("abcd", 3));
         assertEquals(Algorithm.MERGE_LIST, Main.algorithm("merge-list"));
         assertEquals(Algorithm.LUCENE, Main.algorithm("LUCENE"));
