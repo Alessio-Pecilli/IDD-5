@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.IntConsumer;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -77,9 +78,13 @@ public final class Main {
             Formati supportati: dataset "tables" di Mentor (.json, .json.gz, .tar.gz) e CSV/TSV (file o cartella).
             """;
 
+    private static final Pattern URL_QUERY_REF = Pattern.compile("\\?[^#]*?ref=");
+
     private final InputStream in;
     private final PrintStream out;
     private final PrintStream err;
+    /** Ultimi risultati stampati (per il comando {@code use <n>} della demo). */
+    private List<JoinResult> lastHits = List.of();
 
     Main(InputStream in, PrintStream out, PrintStream err) {
         this.in = in;
@@ -88,7 +93,9 @@ public final class Main {
     }
 
     public static void main(String[] argv) {
-        exit.accept(new Main(System.in, System.out, System.err).run(argv));
+        PrintStream utf8Out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+        PrintStream utf8Err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
+        exit.accept(new Main(System.in, utf8Out, utf8Err).run(argv));
     }
 
     /** Esegue un comando. @return codice di uscita (0 = successo) */
@@ -239,15 +246,40 @@ public final class Main {
     private void print(SearchResult r) {
         out.printf(Locale.ROOT, "|Q| = %d, token nel dizionario = %d, postings letti = %,d, candidati = %,d, tempo = %.2f ms%n",
                 r.querySize(), r.tokensFound(), r.postingsRead(), r.candidates(), r.elapsedMillis());
+        lastHits = r.hits();
         if (r.hits().isEmpty()) {
             out.println("Nessuna colonna joinabile trovata.");
             return;
         }
-        out.printf("%-4s %-8s %-8s %-8s %-8s %-30s %s%n", "#", "overlap", "|X|", "contain", "jaccard", "header", "colonna");
+        out.printf("%-4s %-8s %-8s %-8s %-8s %-28s %s%n", "#", "overlap", "|X|", "contain", "jaccard", "header", "colonna");
         int i = 1;
         for (JoinResult h : r.hits()) {
-            out.printf(Locale.ROOT, "%-4d %-8d %-8d %-8.3f %-8.3f %-30s %s%n", i++, h.overlap(), h.columnSize(),
-                    h.containment(), h.jaccard(), abbreviate(h.header(), 30), h.columnId());
+            out.printf(Locale.ROOT, "%-4d %-8d %-8d %-8.3f %-8.3f %-28s %s%n", i++, h.overlap(), h.columnSize(),
+                    h.containment(), h.jaccard(), abbreviate(h.header(), 28), abbreviate(displayId(h.columnId()), 70));
+        }
+    }
+
+    /**
+     * Abbrevia gli id che sono URL (es. le risorse DBpedia del dataset Mentor) per la stampa:
+     * {@code http://dbpedia.org/resource/Pagina?dbpv=...&ref=1_2#0} → {@code Pagina ref=1_2#0}.
+     */
+    static String displayId(String id) {
+        if (!id.startsWith("http")) {
+            return id;
+        }
+        int q = id.indexOf('?');
+        String s = id.substring(id.lastIndexOf('/', q < 0 ? id.length() - 1 : q) + 1);
+        return URL_QUERY_REF.matcher(s).replaceFirst(" ref=");
+    }
+
+    private void searchColumn(JoinableTableSearch jts, String columnId, int k, Algorithm algorithm) throws IOException {
+        Optional<SearchResult> r = jts.searchByColumn(columnId, k, algorithm);
+        if (r.isPresent()) {
+            out.println("Colonna query: " + displayId(columnId));
+            out.println("Q = " + abbreviate(String.valueOf(jts.tokensOf(columnId).orElseThrow()), 200));
+            print(r.get());
+        } else {
+            out.println("Colonna non trovata: " + columnId);
         }
     }
 
@@ -259,8 +291,8 @@ public final class Main {
         int k = args.intValue("k", 10);
         Algorithm algorithm = Algorithm.MERGE_LIST;
         try (JoinableTableSearch jts = JoinableTableSearch.open(args.path("index"), normalizer)) {
-            out.printf("Indice aperto: %,d colonne. Comandi: values a | b | c  —  column <id>  —  sample  —"
-                    + "  k <n>  —  algo mergelist|lucene  —  quit%n", jts.numColumns());
+            out.printf("Indice aperto: %,d colonne. Comandi: values a | b | c  —  sample  —  use <n>  —"
+                    + "  column <id>  —  k <n>  —  algo mergelist|lucene  —  quit%n", jts.numColumns());
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             long seed = 1;
             String line;
@@ -281,21 +313,21 @@ public final class Main {
                         case "algo" -> algorithm = algorithm(arg);
                         case "values" -> print(jts.searcher(algorithm).search(
                                 jts.tokens(Arrays.asList(arg.split("\\|"))), k));
-                        case "column" -> {
-                            Optional<SearchResult> r = jts.searchByColumn(arg, k, algorithm);
-                            if (r.isPresent()) {
-                                out.println("Q = " + abbreviate(String.valueOf(jts.tokensOf(arg).orElseThrow()), 200));
-                                print(r.get());
-                            } else {
-                                out.println("Colonna non trovata: " + arg);
+                        case "column" -> searchColumn(jts, arg, k, algorithm);
+                        case "use" -> {
+                            int n = Integer.parseInt(arg);
+                            if (n < 1 || n > lastHits.size()) {
+                                throw new IllegalArgumentException("Nessun risultato numero " + n);
                             }
+                            searchColumn(jts, lastHits.get(n - 1).columnId(), k, algorithm);
                         }
                         case "sample" -> {
                             List<QueryColumn> q = QuerySampler.sample(jts.reader(), 1, 5, 50, seed++);
                             if (q.isEmpty()) {
                                 out.println("Nessuna colonna campionabile.");
                             } else {
-                                out.println("Colonna query: " + q.getFirst().columnId() + " [" + q.getFirst().header() + "]");
+                                out.println("Colonna query: " + displayId(q.getFirst().columnId())
+                                        + " [" + q.getFirst().header() + "]");
                                 out.println("Q = " + abbreviate(String.valueOf(q.getFirst().tokens()), 200));
                                 print(jts.searcher(algorithm).search(q.getFirst().tokens(), k, q.getFirst().tableId()));
                             }
