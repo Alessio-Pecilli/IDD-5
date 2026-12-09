@@ -1,0 +1,9 @@
+{
+  "tables" : 550271,
+  "columns" : 2343639,
+  "indexingSeconds" : 263.282085434,
+  "forceMergeSeconds" : 17.397207046,
+  "indexBytes" : 660990904,
+  "normalizer" : "standard",
+  "minDistinct" : 1
+}
