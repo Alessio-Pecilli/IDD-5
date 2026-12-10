@@ -9,7 +9,7 @@ su **Apache Lucene 10**, valutata sulle **550.271 tabelle** del dataset `tables`
 
 ![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk)
 ![Lucene](https://img.shields.io/badge/Apache%20Lucene-10.3-blue?logo=apache)
-![Tests](https://img.shields.io/badge/tests-105%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-107%20passed-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25%20lines%20%7C%20100%25%20branches-brightgreen)
 ![Build](https://img.shields.io/badge/build-maven-C71A36?logo=apachemaven)
 
@@ -108,7 +108,7 @@ A parità di overlap tutti e tre ordinano per docId crescente: i risultati devon
 Requisiti: **JDK 21+**, **Maven 3.9+** (~2 GB di disco per dataset + indice, 6–8 GB di RAM per la valutazione).
 
 ```bash
-mvn package                       # compila, esegue i 105 test, verifica copertura 100%, crea target/jts.jar
+mvn package                       # compila, esegue i 107 test, verifica copertura 100%, crea target/jts.jar
 ```
 
 ```bash
@@ -189,12 +189,116 @@ try (JoinableTableSearch jts = JoinableTableSearch.open(Path.of("index"), Normal
   in append (`create=false`) e `JoinableTableSearch.refresh()` vede le modifiche senza riaprire.
 - **Algoritmo** → `jts.searcher(Algorithm.MERGE_LIST | Algorithm.LUCENE)`, oppure una tua `JoinSearcher`.
 
-<!-- RESULTS -->
+## 📊 Il dataset `tables`
+
+Statistiche calcolate in streaming sull'intero archivio (`results/dataset-stats.json`, ~3,5 minuti).
+Una riga è *dati* se non è composta solo da celle di intestazione; un valore è *nullo* se vuoto o segnaposto
+(`-`, `n/a`, `?`, …) dopo la normalizzazione.
+
+| Metrica | Valore |
+|---|---|
+| Tabelle | **550.271** |
+| Colonne | **2.469.387** (2.343.639 indicizzate, le altre sono vuote) |
+| Celle (righe dati) | 43.126.791 |
+| Celle nulle | 7.549.136 (**17,5%**) |
+| Righe per tabella | media **17,05**, mediana 8, p90 33, max 6.101 |
+| Colonne per tabella | media **4,49**, mediana 4, max 28.999 |
+| Valori nulli per tabella | media **13,72**; 53,9% delle tabelle ne ha almeno uno |
+| Valori distinti per colonna | media **10,14**, mediana 6, p99 99 |
+| Colonne senza intestazione | 313.596 (12,7%) |
+| Colonne con tutti valori distinti | 1.288.424 (52,2%) — candidate chiave |
+| Tipo prevalente delle colonne | testo 1.917.171, numerico 417.216, data 9.270, vuota 125.730 |
+
+<details>
+<summary><b>Distribuzioni</b> (righe, colonne, valori distinti)</summary>
+
+| Righe dati | Tabelle | | Colonne | Tabelle | | Valori distinti | Colonne |
+|---:|---:|---|---:|---:|---|---:|---:|
+| 1 | 1.533 | | 2 | 1.220 | | 0 | 125.730 |
+| 2 | 7.893 | | 3 | 247.756 | | 1 | 145.418 |
+| 3 | 31.640 | | 4 | 182.926 | | 2 | 225.393 |
+| 4 | 44.430 | | 5 | 53.519 | | 3 | 237.726 |
+| 5 | 54.063 | | 6 | 23.157 | | 4–5 | 436.876 |
+| 6–10 | 192.594 | | 7 | 15.159 | | 6–10 | 717.944 |
+| 11–20 | 114.557 | | 8–10 | 12.605 | | 11–20 | 352.049 |
+| 21–50 | 71.941 | | 11–20 | 10.374 | | 21–50 | 167.654 |
+| 51–100 | 22.734 | | >20 | 3.555 | | 51–100 | 46.023 |
+| >100 | 8.886 | |  |  | | >100 | 14.574 |
+
+Le distribuzioni complete (valore per valore) sono in `results/dataset-stats.json` → `distributions`.
+</details>
+
+### L'indice invertito
+
+| | |
+|---|---|
+| Colonne indicizzate | 2.343.639 in **4,4 min** (+ 17 s di merge) |
+| Dimensione dell'indice | **661 MB** (token delle colonne memorizzati inclusi) |
+| Token distinti \|U\| | 9.164.600 |
+| Elementi nelle posting list | 25.033.251 (lunghezza media 2,73) |
+| Token presenti in una sola colonna | 78,8% |
+
+La distribuzione delle lunghezze delle posting list è fortemente **Zipf**: pochi token compaiono in centinaia
+di migliaia di colonne (`turnout` 341.342, `majority` 233.161, `swing` 111.267, `1` 84.063, `conservative` 74.332, `2` 69.918, `informal votes` 67.973, `labour` 67.973) e sono loro a determinare il costo di MergeList.
+
+## 🔬 Valutazione sperimentale
+
+Tutti gli esperimenti usano **2.000 colonne query** campionate a caso dall'indice (seed 42, |Q| ≥ 5),
+**k = 10** e **escludono dai risultati la tabella da cui proviene la query**. Report completi in [`results/`](results).
+
+| Esperimento | Obiettivo | Metriche |
+|---|---|---|
+| Correttezza | MergeList restituisce *esattamente* i top-k | exact match (stessa lista, stesso ordine), overlap match, precision@k |
+| Efficienza | tempo di risposta e da cosa dipende | latenza p50/p90/p99, postings letti, candidati, per fascia di \|Q\| |
+| Scalabilità in k | impatto di k | latenza media per k ∈ {1, 5, 10, 50, 100} |
+| Efficacia | qualità dei join trovati | overlap@1, containment@1, Jaccard@1, *header agreement*@1 |
+
+### Correttezza
+
+| Confronto | Query | MergeList (array) | MergeList (HashMap) | Lucene BooleanQuery |
+|---|---:|---:|---:|---:|
+| vs **BruteForce** (20.000 tabelle, 83.936 colonne) | 500 | **100%** | 100% | 100% |
+| vs **Lucene** (indice completo) | 2.000 | **100%** | 100% | — |
+
+Exact match = stessa lista di risultati nello stesso ordine (pareggi inclusi); precision@k media = 1,00 per tutti.
+
+### Efficienza
+
+Latenze in millisecondi sull'indice completo (JVM calda, 100 query di warm-up; macchina con 4 vCPU e 15 GB di RAM):
+
+| Implementazione | p50 | p90 | p99 | media |
+|---|---:|---:|---:|---:|
+| **MergeList** (set2count ad array) | 0,46 | 9,9 | 18,0 | 2,85 |
+| MergeList (set2count `HashMap`) | 0,53 | 32,2 | 55,8 | 8,39 |
+| Lucene `BooleanQuery` | 0,66 | 7,3 | 11,0 | 2,06 |
+
+- Per query si leggono in mediana **3.915 postings** (p90 574.512) e si toccano
+  2.851 candidati (max 381.309): il costo dipende dalla **lunghezza delle posting list** lette, non da |Ω|.
+- La versione letterale con `HashMap<Integer,int[]>` paga boxing e un oggetto per candidato: l'array denso riutilizzato
+  (azzerato solo sulle celle toccate) è **2,9× più veloce in media** con risultati identici.
+- Lucene, con lo scoring *document-at-a-time* a blocchi, ha la coda più corta (p99); MergeList ha la mediana migliore.
+- **k** incide poco: MergeList legge comunque tutte le posting list, k pesa solo sull'heap finale
+  (media 1,9 ms con k=1, 3,4 ms con k=100).
+
+### Efficacia
+
+| Metrica (top-1 di MergeList) | Valore |
+|---|---:|
+| Query con almeno un candidato | 94,1% |
+| Containment \|Q∩X\|/\|Q\| ≥ 50% | 59,9% |
+| Containment = 100% (X contiene tutta Q) | 29,3% |
+| Overlap@1 mediano | 5 (su \|Q\| mediano 9) |
+| Containment@1 mediano | 70% |
+| Stessa intestazione della query (*header agreement*) | 60,0% su 1.603 query confrontabili |
+
+L'overlap misura la joinabilità *sintattica*; l'accordo delle intestazioni è un indizio indiretto della pertinenza semantica
+dei risultati (ad esempio colonne `Capital` / `City` per una query di città).
+
 
 ## 🧪 Test e qualità
 
 ```bash
-mvn verify     # 105 test JUnit 5 + JaCoCo: la build fallisce se la copertura scende sotto il 100%
+mvn verify     # 107 test JUnit 5 + JaCoCo: la build fallisce se la copertura scende sotto il 100%
 ```
 
 | Suite | Cosa verifica |
@@ -210,16 +314,37 @@ Report di copertura: `target/site/jacoco/index.html`.
 
 ## 🧗 Sfide affrontate
 
-<!-- CHALLENGES -->
+| Sfida | Soluzione |
+|---|---|
+| **15 GB di JSON** (1 GB compresso) | lettura in streaming direttamente dal `.tar.gz` (commons-compress), memoria costante, nessuna estrazione |
+| **Ricostruire le tabelle** dalle celle con coordinate | righe di sola intestazione → header (anche su più righe: `City / Name`); righe miste → dati; celle mancanti → `null`; coordinate negative ignorate |
+| **Quando due valori sono "uguali"?** | normalizzatore configurabile: NFKC, minuscolo, rimozione note `[1]`, spazi, punteggiatura ai bordi, segnaposto nulli |
+| **Limiti di Lucene** | termini ≤ 32 KB → valori > 1000 caratteri non indicizzati; `BooleanQuery` con migliaia di clausole → `maxClauseCount` alzato |
+| **Pareggi** (overlap piccoli e molto frequenti) | ordine totale deterministico (overlap ↓, docId ↑) comune a tutte le implementazioni ⇒ confronto *esatto* con la ground truth |
+| **Ground truth** su 2,3 M colonne | brute force in memoria su un sottoinsieme di 20.000 tabelle + confronto con Lucene sull'indice completo |
+| **Token "pesanti"** (posting list fino a 341.342 colonne) | `set2count` ad array denso riutilizzato al posto della `HashMap` (niente boxing, azzeramento in O(candidati)) |
+| **Valutazione onesta** | la tabella della query è esclusa dai risultati, altrimenti il top-1 sarebbe la colonna stessa |
+| **Riusabilità** | interfacce `TableSource`, `ValueNormalizer`, `JoinSearcher`; indice dinamico (upsert/delete/refresh) |
+
 
 ## 📁 Struttura del repository
 
 ```
 ├── pom.xml
 ├── src/main/java/it/uniroma3/idd/jts/   codice (model, io, normalize, index, search, stats, eval, cli)
-├── src/test/java/...                     105 test JUnit 5
+├── src/test/java/...                     107 test JUnit 5
 ├── src/test/resources/toy/               mini data lake di esempio (CSV/TSV)
 ├── scripts/                              download dataset, wrapper CLI, pipeline completa
 ├── results/                              report JSON/CSV degli esperimenti sul dataset completo
 └── presentation/                         presentazione (.pptx) e script che la genera dai risultati
+```
+
+## 🎤 Presentazione
+
+[`presentation/Homework5-JoinableTableSearch.pptx`](presentation/Homework5-JoinableTableSearch.pptx) — 22 slide (~20 minuti):
+problema, statistiche del dataset, architettura, MergeList su Lucene, sfide, esperimenti (obiettivi, metriche, risultati), demo live.
+È generata dai report in `results/`, quindi si aggiorna rieseguendo gli esperimenti:
+
+```bash
+cd presentation && npm install && npm run build
 ```
