@@ -41,6 +41,7 @@ const C = pres.SchemeColor;
 const W = 13.333;
 
 // ------------------------------------------------------------------ helper
+const compact = (n) => (n >= 1e6 ? fmt(n / 1e6, 1) + " M" : fmt(n));
 const fmt = (n, d = 0) => Number(n).toLocaleString("it-IT", { maximumFractionDigits: d, minimumFractionDigits: d });
 const pct = (x, d = 1) => fmt(x * 100, d) + "%";
 
@@ -84,7 +85,7 @@ pres.defineSlideMaster({
   title: "TITLE",
   background: { color: C.text2 },
   objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 0.8, y: 2.2, w: 11.7, h: 1.6, fontFace: THEME.headFontFace, fontSize: 48, bold: true, color: C.background1, valign: "bottom" }, text: "" } },
+    { placeholder: { options: { name: "title", type: "title", x: 0.8, y: 2.2, w: 11.7, h: 1.6, fontFace: THEME.headFontFace, fontSize: 48, bold: true, color: C.background1, valign: "bottom", align: "left" }, text: "" } },
     { placeholder: { options: { name: "body", type: "body", x: 0.8, y: 3.95, w: 11.7, h: 1.4, fontSize: 20, color: C.accent1, valign: "top" }, text: "" } },
   ],
 });
@@ -92,7 +93,7 @@ pres.defineSlideMaster({
   title: "SECTION",
   background: { color: C.text2 },
   objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 2.6, y: 2.75, w: 9.9, h: 1.2, fontFace: THEME.headFontFace, fontSize: 40, bold: true, color: C.background1, valign: "middle" }, text: "" } },
+    { placeholder: { options: { name: "title", type: "title", x: 2.6, y: 2.75, w: 9.9, h: 1.2, fontFace: THEME.headFontFace, fontSize: 40, bold: true, color: C.background1, valign: "middle", align: "left" }, text: "" } },
     { placeholder: { options: { name: "body", type: "body", x: 2.6, y: 3.95, w: 9.9, h: 0.8, fontSize: 18, color: C.accent4, valign: "top" }, text: "" } },
   ],
 });
@@ -100,7 +101,7 @@ pres.defineSlideMaster({
   title: "CONTENT",
   background: { color: C.background1 },
   objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 0.6, y: 0.35, w: 12.1, h: 0.85, fontFace: THEME.headFontFace, fontSize: 32, bold: true, color: C.text2, valign: "middle", margin: 0 }, text: "" } },
+    { placeholder: { options: { name: "title", type: "title", x: 0.6, y: 0.35, w: 12.1, h: 0.85, fontFace: THEME.headFontFace, fontSize: 32, bold: true, color: C.text2, valign: "middle", align: "left", margin: 0 }, text: "" } },
     { text: { text: FOOTER, options: { x: 0.6, y: 7.0, w: 8, h: 0.3, fontSize: 10, color: C.accent5, margin: 0 } } },
   ],
   slideNumber: { x: 12.2, y: 7.0, w: 0.5, h: 0.3, fontSize: 10, color: C.accent5, align: "right" },
@@ -146,6 +147,9 @@ const corrFull = ev.correctnessFullIndex;
 const corrBrute = ev.correctnessBruteForce;
 const eff = ev.efficiency;
 const effq = ev.effectiveness;
+// le chiavi numeriche ("0", "1", ...) di un oggetto JS perdono l'ordine: si riordina per frequenza
+const topTokens = Object.entries(ix.mostFrequentTokens).sort((a, b) => b[1] - a[1]);
+const qLabel = (b) => (b === "1-5" ? "5" : b); // le query hanno |Q| >= 5
 
 (async () => {
   // ================================================================ 1. Titolo
@@ -170,12 +174,12 @@ const effq = ev.effectiveness;
   const venn = async (x, title, bigX, note) => {
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y: 2.3, w: 5.8, h: 3.4, rectRadius: 0.15, fill: { color: C.background2 }, line: { color: C.background2, width: 0 } });
     s.addText(title, { x: x + 0.3, y: 2.45, w: 5.2, h: 0.4, fontSize: 16, bold: true, color: C.text2, margin: 0, isTextBox: true });
-    s.addShape(pres.shapes.OVAL, { x: x + 0.7, y: 3.1, w: 2.2, h: 2.2, fill: { color: C.accent1, transparency: 35 }, line: { color: C.accent1, width: 1.5 } });
-    const d = bigX ? 3.2 : 2.0;
-    s.addShape(pres.shapes.OVAL, { x: x + 2.25, y: 4.2 - d / 2, w: d, h: d, fill: { color: C.accent2, transparency: 45 }, line: { color: C.accent2, width: 1.5 } });
-    s.addText("Q", { x: x + 0.9, y: 3.9, w: 0.6, h: 0.5, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
-    s.addText(bigX ? "X′" : "X", { x: x + 2.25 + d - 0.9, y: 3.9, w: 0.6, h: 0.5, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
-    s.addText(note, { x: x + 0.3, y: 5.25, w: 5.2, h: 0.4, fontSize: 13, color: "1B1B1B", margin: 0, isTextBox: true });
+    s.addShape(pres.shapes.OVAL, { x: x + 0.7, y: 2.95, w: 2.1, h: 2.1, fill: { color: C.accent1, transparency: 35 }, line: { color: C.accent1, width: 1.5 } });
+    const d = bigX ? 2.6 : 1.8;
+    s.addShape(pres.shapes.OVAL, { x: x + 2.25, y: 4.0 - d / 2, w: d, h: d, fill: { color: C.accent2, transparency: 45 }, line: { color: C.accent2, width: 1.5 } });
+    s.addText("Q", { x: x + 0.9, y: 3.75, w: 0.6, h: 0.5, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
+    s.addText(bigX ? "X′" : "X", { x: x + 2.25 + d - 0.9, y: 3.75, w: 0.6, h: 0.5, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
+    s.addText(note, { x: x + 0.3, y: 5.3, w: 5.2, h: 0.4, fontSize: 13, color: "1B1B1B", margin: 0, isTextBox: true });
   };
   await venn(0.6, "Colonna piccola", false, "|Q ∩ X| = 3 · Jaccard alta");
   await venn(6.9, "Colonna grande", true, "|Q ∩ X′| = 3 · Jaccard bassa");
@@ -195,9 +199,18 @@ const effq = ev.effectiveness;
   for (let i = 0; i < agenda.length; i++) {
     const y = 1.5 + i * 1.05;
     await iconCircle(s, agenda[i][0], 0.9, y, 0.75);
-    s.addText(agenda[i][1], { x: 1.95, y: y - 0.02, w: 10, h: 0.42, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
-    s.addText(agenda[i][2], { x: 1.95, y: y + 0.4, w: 10, h: 0.36, fontSize: 14, color: C.accent5, margin: 0, isTextBox: true });
+    s.addText(agenda[i][1], { x: 1.95, y: y - 0.02, w: 6, h: 0.42, fontSize: 20, bold: true, color: C.text2, margin: 0, isTextBox: true });
+    s.addText(agenda[i][2], { x: 1.95, y: y + 0.4, w: 6, h: 0.36, fontSize: 14, color: C.accent5, margin: 0, isTextBox: true });
   }
+  s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 8.3, y: 1.5, w: 4.4, h: 5.1, rectRadius: 0.15, fill: { color: C.text2 }, line: { color: C.text2, width: 0 } });
+  s.addText("In breve", { x: 8.65, y: 1.7, w: 3.8, h: 0.45, fontSize: 18, bold: true, color: C.accent1, margin: 0, isTextBox: true });
+  [[compact(ing.columns), "colonne indicizzate in " + fmt(ing.indexingSeconds / 60, 1) + " min"],
+   ["100%", "risultati identici alla ground truth"],
+   [fmt(ev.efficiency.latencyMicros.MergeList.median / 1000, 1) + " ms", "latenza mediana di MergeList"]]
+    .forEach(([v, l], i) => {
+      s.addText(v, { x: 8.65, y: 2.3 + i * 1.4, w: 3.8, h: 0.75, fontFace: THEME.headFontFace, fontSize: 34, bold: true, color: C.background1, margin: 0, isTextBox: true });
+      s.addText(l, { x: 8.65, y: 3.03 + i * 1.4, w: 3.8, h: 0.4, fontSize: 13, color: C.accent4, margin: 0, isTextBox: true });
+    });
 
   // ================================================================ Sezione dataset
   pres.addSection({ title: "Dataset" });
@@ -210,8 +223,8 @@ const effq = ev.effectiveness;
   s = content("Il dataset in numeri", "Dataset");
   const stats = [
     [fmt(ds.tables), "tabelle"],
-    [fmt(ds.columns), "colonne"],
-    [fmt(ds.cells), "celle (righe dati)"],
+    [compact(ds.columns), "colonne"],
+    [compact(ds.cells), "celle (righe dati)"],
     [pct(ds.nullCellRatio), "celle nulle"],
   ];
   stats.forEach(([v, l], i) => {
@@ -251,7 +264,7 @@ const effq = ev.effectiveness;
   barChart(s, colB.map(label), bucketize(dist.columnsPerTable, colB), { x: 0.5, y: 1.35, w: 8.4, h: 5.5, title: "Numero di tabelle per numero di colonne", catTitle: "colonne", color: HEX.amber });
   commentary(s, 9.2, 1.45, 3.55, 5.3, "Lettura", [
     `3 e 4 colonne coprono il ${pct((dist.columnsPerTable["3"] + dist.columnsPerTable["4"]) / ds.tables, 0)} delle tabelle`,
-    `${fmt(ds.columns)} colonne = ${fmt(ds.columns)} insiemi candidati`,
+    `Tabelle strette: in media ${fmt(ds.avgColumnsPerTable, 1)} colonne, ognuna un insieme candidato`,
     `${pct(ds.columnsWithEmptyHeader / ds.columns, 1)} delle colonne non ha intestazione`,
     "Intestazioni su più righe unite (es. “City / Name”)",
   ]);
@@ -286,10 +299,10 @@ const effq = ev.effectiveness;
   s = content("L'indice invertito: chi paga il costo di MergeList", "Dataset");
   const plB = [[1, 1], [2, 2], [3, 5], [6, 10], [11, 100], [101, 1000], [1001, 10000], [10001, Infinity]];
   const plDist = ix.postingListLengthDistribution;
-  barChart(s, plB.map(label), bucketize(plDist, plB), { x: 0.5, y: 1.35, w: 6.6, h: 4.4, title: "Token per lunghezza della posting list (f_x)", catTitle: "colonne che contengono il token", color: HEX.teal });
-  [[fmt(ix.distinctTokens), "token distinti |U|"], [fmt(ix.totalPostings), "elementi nelle posting list"], [fmt(ix.avgPostingListLength, 2), "lunghezza media"]]
-    .forEach(([v, l], i) => stat(s, 0.7 + i * 2.2, 5.85, 2.1, v, l, i === 2 ? C.accent3 : C.text2));
-  const top = Object.entries(ix.mostFrequentTokens).slice(0, 10);
+  barChart(s, plB.map(label), bucketize(plDist, plB), { x: 0.5, y: 1.35, w: 6.6, h: 4.0, title: "Token per lunghezza della posting list (f_x)", catTitle: "colonne che contengono il token", color: HEX.teal });
+  [[compact(ix.distinctTokens), "token distinti |U|"], [compact(ix.totalPostings), "elementi nelle posting list"], [fmt(ix.avgPostingListLength, 2), "lunghezza media"]]
+    .forEach(([v, l], i) => stat(s, 0.7 + i * 2.2, 5.45, 2.1, v, l, i === 2 ? C.accent3 : C.text2));
+  const top = topTokens.slice(0, 10);
   const rows = [[{ text: "token più frequenti", options: { bold: true, color: "FFFFFF", fill: { color: HEX.ink } } }, { text: "f_x", options: { bold: true, color: "FFFFFF", fill: { color: HEX.ink }, align: "right" } }]]
     .concat(top.map(([t, f], i) => [{ text: t, options: { fill: { color: i % 2 ? "FFFFFF" : HEX.light } } }, { text: fmt(f), options: { align: "right", fill: { color: i % 2 ? "FFFFFF" : HEX.light } } }]));
   s.addTable(rows, { x: 7.6, y: 1.45, w: 5.1, colW: [3.5, 1.6], fontSize: 12, color: "1B1B1B", rowH: 0.36, border: { type: "none" }, fontFace: "Calibri" });
@@ -332,7 +345,7 @@ const effq = ev.effectiveness;
   const steps = [
     ["1", "Dizionario", "Per ogni token di Q: TermsEnum.seekExact(token) sul campo values"],
     ["2", "Posting list", "Se il token esiste: PostingsEnum letta per intero (solo docId, IndexOptions.DOCS)"],
-    ["3", "set2count", "HashMap docId → contatore; ignora documenti cancellati e la tabella della query"],
+    ["3", "set2count", "docId → contatore (array denso riutilizzato o HashMap); salta cancellati e tabella della query"],
     ["4", "Top-k", "Heap di dimensione k: overlap decrescente, a pari overlap docId crescente"],
   ];
   steps.forEach(([n, h, t], i) => {
@@ -362,7 +375,7 @@ const effq = ev.effectiveness;
     [fa.FaEquals, "Quando due valori sono uguali?", "Normalizzazione: NFKC, minuscolo, note [1], punteggiatura, segnaposto nulli"],
     [fa.FaExclamationTriangle, "Limiti di Lucene", "Termini ≤ 32 KB: valori > 1000 caratteri scartati; BooleanQuery con migliaia di clausole"],
     [fa.FaBalanceScale, "Pareggi e ground truth", "Ordine deterministico (overlap, docId) ⇒ risultati confrontabili in modo esatto"],
-    [fa.FaFireAlt, "Token “pesanti”", `Posting list fino a ${fmt(Object.values(ix.mostFrequentTokens)[0])} colonne dominano il costo delle query`],
+    [fa.FaFireAlt, "Token “pesanti”", `Posting list fino a ${fmt(topTokens[0][1])} colonne: set2count da centinaia di migliaia di voci, niente HashMap con boxing`],
   ];
   for (let i = 0; i < challenges.length; i++) {
     const col = i % 3, row = Math.floor(i / 3);
@@ -386,7 +399,7 @@ const effq = ev.effectiveness;
   const plan = [
     [head("Esperimento"), head("Obiettivo"), head("Metriche"), head("Setup")],
     ["Correttezza", "MergeList restituisce esattamente i top-k", "exact match, overlap match, precision@k", `vs BruteForce su ${fmt(corrBrute.tables)} tabelle; vs Lucene su ${fmt(ds.tables)}`],
-    ["Efficienza", "Tempo di risposta e da cosa dipende", "latenza p50/p90/p99, postings letti, candidati", "indice completo, 2 algoritmi, warm-up 100 query"],
+    ["Efficienza", "Tempo di risposta e da cosa dipende", "latenza p50/p90/p99, postings letti, candidati", "indice completo, 3 implementazioni, warm-up 100 query"],
     ["Scalabilità in k", "Impatto di k sul tempo", "latenza media al variare di k", "k ∈ {1, 5, 10, 50, 100}, 200 query"],
     ["Efficacia", "Qualità dei join trovati", "overlap@1, containment@1, Jaccard@1, header agreement", "top-10 di MergeList, tabella query esclusa"],
     ["Costruzione", "Costo dell'indicizzazione", "tempo, dimensione indice", `${fmt(ing.columns)} colonne`],
@@ -411,51 +424,50 @@ const effq = ev.effectiveness;
     s.addText(sub, { x: x + 0.3, y: 3.3, w: 3.3, h: 0.7, fontSize: 13, color: i === 0 ? C.accent4 : C.accent5, margin: 0, valign: "top", isTextBox: true });
   });
   commentary(s, 0.6, 4.4, 12.1, 2.4, "Test automatici (mvn verify)", [
-    "105 test JUnit 5, copertura JaCoCo 100% di linee e branch (la build fallisce sotto il 100%)",
+    "107 test JUnit 5, copertura JaCoCo 100% di linee e branch (la build fallisce sotto il 100%)",
     "Piccolo insieme costruito ad hoc: esempio delle slide + mini data lake di città italiane (CSV/TSV)",
     "Test di equivalenza su 200 query casuali: MergeList = Lucene = BruteForce, anche con cancellazioni e più segmenti",
   ]);
 
   // ---------------------------------------------------------------- efficienza per |Q|
+  const SER = [["MergeList", "MergeList (array)", HEX.teal], ["MergeList-HashMap", "MergeList (HashMap)", HEX.coral], ["LuceneBooleanQuery", "Lucene BooleanQuery", HEX.amber]];
+  const lat = eff.latencyMicros;
+  const lm = lat.MergeList, lh = lat["MergeList-HashMap"], ll = lat.LuceneBooleanQuery;
   s = content("Efficienza: latenza al crescere di |Q|", "Valutazione");
-  const bML = eff.latencyMicrosByQuerySize.MergeList, bLU = eff.latencyMicrosByQuerySize.LuceneBooleanQuery;
-  const bLabels = Object.keys(bML);
-  s.addChart(pres.charts.BAR, [
-    { name: "MergeList", labels: bLabels, values: bLabels.map((b) => bML[b].median / 1000) },
-    { name: "Lucene BooleanQuery", labels: bLabels, values: bLabels.map((b) => (bLU[b] ? bLU[b].median : 0) / 1000) },
-  ], {
-    x: 0.5, y: 1.35, w: 8.4, h: 5.5, barDir: "col", barGrouping: "clustered", chartColors: [HEX.teal, HEX.amber],
-    showTitle: true, title: "Latenza mediana (ms) per fascia di |Q|", showLegend: true, legendPos: "t", legendFontFace: "+mn-lt", legendFontSize: 12, legendColor: "14213D",
-    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0.0", valAxisLabelFormatCode: "0.0",
+  const byQ = eff.latencyMicrosByQuerySize;
+  const bLabels = Object.keys(byQ.MergeList);
+  s.addChart(pres.charts.BAR, SER.map(([key, name]) => ({ name, labels: bLabels.map(qLabel), values: bLabels.map((b) => (byQ[key][b] ? byQ[key][b].mean : 0) / 1000) })), {
+    x: 0.5, y: 1.35, w: 8.4, h: 5.5, barDir: "col", barGrouping: "clustered", chartColors: SER.map((x) => x[2]),
+    showTitle: true, title: "Latenza media (ms) per fascia di |Q|", showLegend: true, legendPos: "t", legendFontFace: "+mn-lt", legendFontSize: 12, legendColor: "14213D",
+    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0.0", valAxisLabelFormatCode: "0",
     catAxisTitle: "|Q| (valori distinti della colonna query)", showCatAxisTitle: true, catAxisTitleFontSize: 11, catAxisTitleColor: "5C677D",
-    barGapWidthPct: 50, ...AXIS,
+    barGapWidthPct: 40, ...AXIS, dataLabelFontSize: 9,
   });
-  const lm = eff.latencyMicros.MergeList, ll = eff.latencyMicros.LuceneBooleanQuery;
   commentary(s, 9.2, 1.45, 3.55, 5.3, "Lettura", [
-    `MergeList: p50 ${fmt(lm.median / 1000, 2)} ms, p90 ${fmt(lm.p90 / 1000, 1)} ms, p99 ${fmt(lm.p99 / 1000, 1)} ms`,
-    `Lucene: p50 ${fmt(ll.median / 1000, 2)} ms, p90 ${fmt(ll.p90 / 1000, 1)} ms, p99 ${fmt(ll.p99 / 1000, 1)} ms`,
-    `Postings letti per query: mediana ${fmt(eff.postingsRead.median)}, p99 ${fmt(eff.postingsRead.p99)}`,
-    "Il tempo cresce con i postings letti, non con |Ω|",
+    `Postings letti per query: mediana ${fmt(eff.postingsRead.median)}, p90 ${fmt(eff.postingsRead.p90)}`,
+    "Le query piccole costano di più: contengono valori frequenti (numeri, “turnout”) con posting list enormi",
+    "Il tempo dipende dai postings letti, non da |Ω| né da |Q|",
   ]);
+  s.addNotes(`Latenze (µs) MergeList array p50 ${lm.median}, p90 ${lm.p90}, p99 ${lm.p99}; HashMap p50 ${lh.median}, p90 ${lh.p90}; Lucene p50 ${ll.median}, p90 ${ll.p90}.`);
 
-  // ---------------------------------------------------------------- latenza vs k e costo
-  s = content("Efficienza: effetto di k e confronto con Lucene", "Valutazione");
-  const ks = Object.keys(ev.latencyVsK.MergeList);
-  s.addChart(pres.charts.LINE, [
-    { name: "MergeList", labels: ks, values: ks.map((k) => ev.latencyVsK.MergeList[k].mean / 1000) },
-    { name: "Lucene BooleanQuery", labels: ks, values: ks.map((k) => ev.latencyVsK.LuceneBooleanQuery[k].mean / 1000) },
-  ], {
-    x: 0.5, y: 1.35, w: 6.4, h: 5.4, chartColors: [HEX.teal, HEX.amber], lineSize: 3, lineDataSymbol: "circle", lineDataSymbolSize: 9,
-    showTitle: true, title: "Latenza media (ms) al variare di k", showLegend: true, legendPos: "t", legendFontFace: "+mn-lt", legendFontSize: 12, legendColor: "14213D",
-    showValue: true, dataLabelPosition: "t", dataLabelFormatCode: "0.0", valAxisLabelFormatCode: "0.0", valAxisMinVal: 0,
-    catAxisTitle: "k", showCatAxisTitle: true, catAxisTitleFontSize: 11, catAxisTitleColor: "5C677D", ...AXIS,
+  // ---------------------------------------------------------------- set2count + percentili
+  s = content("Efficienza: il peso dell'implementazione di set2count", "Valutazione");
+  const pLabels = ["p50", "p90", "p99", "media"];
+  const pv = (h) => [h.median, h.p90, h.p99, h.mean].map((v) => v / 1000);
+  s.addChart(pres.charts.BAR, SER.map(([key, name]) => ({ name, labels: pLabels, values: pv(lat[key]) })), {
+    x: 0.5, y: 1.35, w: 6.6, h: 5.4, barDir: "col", barGrouping: "clustered", chartColors: SER.map((x) => x[2]),
+    showTitle: true, title: `Latenza (ms) su ${fmt(eff.queries)} query, k = ${eff.k}`, showLegend: true, legendPos: "t", legendFontFace: "+mn-lt", legendFontSize: 12, legendColor: "14213D",
+    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0.0", valAxisLabelFormatCode: "0",
+    barGapWidthPct: 40, ...AXIS, dataLabelFontSize: 9,
   });
-  const speed = ll.mean / lm.mean;
-  commentary(s, 7.3, 1.45, 5.4, 5.3, "Lettura", [
-    "k quasi ininfluente: MergeList legge sempre tutte le posting list, k pesa solo sull'heap finale",
-    `Latenza media: MergeList ${fmt(lm.mean / 1000, 2)} ms vs Lucene ${fmt(ll.mean / 1000, 2)} ms (rapporto ${fmt(speed, 2)}×)`,
-    "Lucene unisce le posting list document-at-a-time con un heap di scorer; MergeList term-at-a-time con una hash map",
-    `Indicizzazione: ${fmt(ing.columns)} colonne in ${fmt(ing.indexingSeconds / 60, 1)} min, indice di ${fmt(ing.indexBytes / 1e6, 0)} MB`,
+  const ks = Object.keys(ev.latencyVsK.MergeList);
+  const kFlat = (key) => `${fmt(ev.latencyVsK[key][ks[0]].mean / 1000, 1)} → ${fmt(ev.latencyVsK[key][ks[ks.length - 1]].mean / 1000, 1)} ms`;
+  commentary(s, 7.4, 1.45, 5.3, 5.3, "Lettura", [
+    `HashMap<Integer,int[]>: boxing e un oggetto per candidato (fino a ${fmt(eff.candidates.max)}) ⇒ media ${fmt(lh.mean / 1000, 1)} ms`,
+    `Array denso riutilizzato + lista dei toccati: media ${fmt(lm.mean / 1000, 1)} ms (${fmt(lh.mean / lm.mean, 1)}× più veloce), stessi risultati`,
+    `Lucene BooleanQuery: media ${fmt(ll.mean / 1000, 1)} ms — scoring document-at-a-time ottimizzato a blocchi`,
+    `k da ${ks[0]} a ${ks[ks.length - 1]}: MergeList ${kFlat("MergeList")}; k pesa solo sull'heap finale`,
+    `Indice: ${fmt(ing.columns)} colonne in ${fmt(ing.indexingSeconds / 60, 1)} min, ${fmt(ing.indexBytes / 1e6, 0)} MB`,
   ]);
 
   // ---------------------------------------------------------------- efficacia
@@ -482,24 +494,27 @@ const effq = ev.effectiveness;
   // ================================================================ Demo
   pres.addSection({ title: "Demo e conclusioni" });
   s = content("Demo live", "Demo e conclusioni");
-  s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 0.6, y: 1.45, w: 7.2, h: 5.3, rectRadius: 0.12, fill: { color: "0B132B" }, line: { color: "0B132B", width: 0 } });
+  s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 0.6, y: 1.45, w: 7.2, h: 4.6, rectRadius: 0.12, fill: { color: "0B132B" }, line: { color: "0B132B", width: 0 } });
   const term = [
     ["$ scripts/jts.sh demo --index index", HEX.amber],
     [`Indice aperto: ${fmt(ing.columns)} colonne.`, "B8C1D1"],
-    ["jts> values Roma | Milano | Napoli | Torino | Firenze", "FFFFFF"],
-    ["jts> sample", "FFFFFF"],
-    ["Colonna query: …#1 [Country]", "B8C1D1"],
-    ["#  overlap |X| contain jaccard header   colonna", "8ECAE6"],
-    ["1  …", "B8C1D1"],
-    ["jts> column <tableId>#0", "FFFFFF"],
-    ["jts> algo lucene", "FFFFFF"],
-    ["jts> k 5", "FFFFFF"],
-    ["jts> quit", "FFFFFF"],
+    ["jts> values Roma | Milano | Napoli | Torino | Firenze | Bologna | Genova", "FFFFFF"],
+    ["|Q| = 7, postings letti = 1.571, candidati = 1.169", "8ECAE6"],
+    ["1  overlap 6  Native name   Icelandic_exonyms#1", "B8C1D1"],
+    ["2  overlap 4  Co-Owner      Italian_football_transfers_2010#2", "B8C1D1"],
+    ["jts> use 1", "FFFFFF"],
+    ["|Q| = 267, postings letti = 44.970, candidati = 20.437", "8ECAE6"],
+    ["1  overlap 53  Capital  List_of_countries_by_national_capital#0", "B8C1D1"],
+    ["3  overlap 51  City     List_of_national_capitals#0", "B8C1D1"],
+    ["jts> sample   ·   algo lucene   ·   k 5   ·   quit", "FFFFFF"],
   ];
   s.addText(term.map(([t, c], i) => ({ text: t, options: { color: c, breakLine: i < term.length - 1 } })),
-    { x: 0.9, y: 1.7, w: 6.7, h: 4.8, fontFace: "Courier New", fontSize: 14, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true });
+    { x: 0.85, y: 1.7, w: 6.8, h: 4.2, fontFace: "Courier New", fontSize: 12, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true });
+  s.addText("Comandi: values · sample · use <n> · column <id> · k <n> · algo mergelist|lucene · quit",
+    { x: 0.6, y: 6.25, w: 7.2, h: 0.45, fontSize: 13, italic: true, color: C.accent5, margin: 0, isTextBox: true });
   commentary(s, 8.1, 1.45, 4.6, 5.3, "Cosa mostriamo", [
-    "Ricerca per valori digitati a mano",
+    "Ricerca per valori digitati a mano: città italiane → esonimi islandesi",
+    "use n: il risultato n diventa la nuova query → liste di capitali del mondo",
     "sample: una colonna casuale del dataset usata come query",
     "Confronto immediato MergeList vs Lucene sullo stesso input",
     "Statistiche di costo di ogni query: token trovati, postings letti, candidati, ms",
