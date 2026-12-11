@@ -4,6 +4,8 @@
 
 **Homework 5 — Ingegneria dei Dati (Università Roma Tre)**
 
+Gruppo: **Alessio Pecilli · Matteo Cerretani · Alessio Natale Scarpa**
+
 Implementazione in **Java 21** dell'algoritmo **MergeList** per la *top-k overlap set similarity search*
 su **Apache Lucene 10**, valutata sulle **550.271 tabelle** del dataset `tables` del progetto Mentor.
 

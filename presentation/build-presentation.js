@@ -36,6 +36,7 @@ const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE"; // 13.33 x 7.5
 pres.title = "Joinable Table Search con MergeList";
 pres.subject = "Ingegneria dei Dati - Homework 5";
+pres.author = "Alessio Pecilli, Matteo Cerretani, Alessio Natale Scarpa";
 pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
 const C = pres.SchemeColor;
 const W = 13.333;
@@ -156,7 +157,7 @@ const qLabel = (b) => (b === "1-5" ? "5" : b); // le query hanno |Q| >= 5
   pres.addSection({ title: "Introduzione" });
   let s = pres.addSlide({ masterName: "TITLE", sectionTitle: "Introduzione" });
   s.addText("Joinable Table Search con MergeList", { placeholder: "title" });
-  s.addText("Homework 5 · Ingegneria dei Dati\nApache Lucene 10 · Java 21 · dataset “tables” del progetto Mentor", { placeholder: "body" });
+  s.addText("Homework 5 · Ingegneria dei Dati\nAlessio Pecilli · Matteo Cerretani · Alessio Natale Scarpa\nApache Lucene 10 · Java 21 · dataset “tables” del progetto Mentor", { placeholder: "body" });
   await iconCircle(s, fa.FaProjectDiagram, 0.8, 0.8, 1.1);
   s.addNotes("Presentiamo l'implementazione dell'algoritmo MergeList per la ricerca di tabelle joinabili, realizzata in Java su Apache Lucene e valutata sull'intero dataset tables di Mentor (550 mila tabelle).");
 
