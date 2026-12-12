@@ -105,7 +105,8 @@ A parità di overlap, con tie-breaker di default (`DOC_ID`), tutti ordinano per 
 | `search` | `JoinSearcher`, `MergeListSearcher`, `MergeOptSearcher`, `LuceneQuerySearcher`, `BruteForceSearcher`, `Set2Count`, `TopK`, `TieBreaker`, `ColumnSizes`, `ColumnTypes`, `JoinResult`, `SearchResult` |
 | `stats` | `DatasetStatistics`, `IndexStatistics`, `Histogram` |
 | `eval` | `QuerySampler`, `Experiments` (correttezza, efficienza, efficacia, ablation study), `EvaluationSuite` |
-| `cli` | `Main` (comandi `stats`, `index`, `index-stats`, `search`, `eval`, `demo`) |
+| `web` | `SearchApiService`, `JtsHttpServer` (API REST live su Lucene in RAM + serving statico del frontend) |
+| `cli` | `Main` (comandi `stats`, `index`, `index-stats`, `search`, `eval`, `demo`, `serve`) |
 
 ## 🚀 Quick start
 
@@ -143,7 +144,24 @@ scripts/jts.sh search --index index --column "<tableId>#0" --algo mergeopt --tie
 scripts/jts.sh search --index index --csv mia_tabella.csv --col 1 --normalizer enhanced
 ```
 
-### Demo live
+### Demo live (interfaccia web)
+
+L'interfaccia web in [`frontend/`](frontend) (React + Vite + Tailwind + Recharts) si collega all'indice Lucene tramite il comando `serve`:
+
+```bash
+scripts/web.sh                  # Linux / macOS
+.\scripts\web.ps1               # Windows (usa 'index' se esiste, altrimenti crea 'toy-index')
+```
+
+Apri `http://127.0.0.1:8080`: permette di interrogare l'indice per valori, file CSV/TSV, colonna indicizzata o `sample` casuale, concatenare ricerche cliccando su un risultato (`Usa`), ispezionare i token in comune (`Q ∩ X`) e confrontare live `MergeOpt`, `MergeList` e `Lucene`.
+
+Per sviluppo frontend con hot-reload:
+```bash
+scripts/jts.sh serve --index toy-index --port 8080
+cd frontend && npm install && npm run dev
+```
+
+### Demo live (CLI)
 
 ```bash
 scripts/jts.sh demo --index index
@@ -362,10 +380,11 @@ Report di copertura: `target/site/jacoco/index.html`.
 
 ```
 ├── pom.xml
-├── src/main/java/it/uniroma3/idd/jts/   codice (model, io, normalize, index, search, stats, eval, cli)
-├── src/test/java/...                     122 test JUnit 5
+├── src/main/java/it/uniroma3/idd/jts/   codice (model, io, normalize, index, search, stats, eval, web, cli)
+├── src/test/java/...                     127 test JUnit 5 (100% linee e branch)
 ├── src/test/resources/toy/               mini data lake di esempio (CSV/TSV)
-├── scripts/                              download dataset, wrapper CLI, pipeline completa
+├── frontend/                             interfaccia web interattiva (React + Vite + Tailwind + Recharts)
+├── scripts/                              download dataset, wrapper CLI, demo web, pipeline completa
 ├── results/                              report JSON/CSV degli esperimenti sul dataset completo
 └── presentation/                         presentazione (.pptx) e script che la genera dai risultati
 ```
