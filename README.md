@@ -91,6 +91,7 @@ A parità di overlap, con tie-breaker di default (`DOC_ID`), tutti ordinano per 
                                                                 │
    query (valori / colonna / CSV) ──▶ JoinableTableSearch ──▶ JoinSearcher ──▶ top-k JoinResult
                                        (facciata)             ├─ MergeListSearcher
+                                                              ├─ MergeOptSearcher
                                                               ├─ LuceneQuerySearcher
                                                               └─ BruteForceSearcher
 ```
@@ -153,7 +154,7 @@ jts> values Roma | Milano | Napoli | Torino | Firenze
 jts> sample                 # campiona una colonna casuale e la usa come query
 jts> column <tableId>#2
 jts> k 5
-jts> algo lucene
+jts> algo mergeopt          # oppure mergelist | lucene
 jts> quit
 ```
 
@@ -190,11 +191,11 @@ try (JoinableTableSearch jts = JoinableTableSearch.open(Path.of("index"), Normal
 - **Diversa nozione di "valore uguale"** → passa una lambda: `ValueNormalizer n = raw -> Optional.ofNullable(raw).map(String::strip);`
 - **Indice dinamico** → `addTable` fa *upsert* per id di tabella, `deleteTable` rimuove, il writer si riapre
   in append (`create=false`) e `JoinableTableSearch.refresh()` vede le modifiche senza riaprire.
-- **Algoritmo** → `jts.searcher(Algorithm.MERGE_LIST | Algorithm.LUCENE)`, oppure una tua `JoinSearcher`.
+- **Algoritmo** → `jts.searcher(Algorithm.MERGE_LIST | Algorithm.MERGE_OPT | Algorithm.LUCENE)`, oppure una tua `JoinSearcher`.
 
 ## 📊 Il dataset `tables`
 
-Statistiche calcolate in streaming sull'intero archivio (`results/dataset-stats.json`, ~3,5 minuti).
+Statistiche calcolate in streaming sull'intero archivio (`results/dataset-stats.json`, ~4,7 minuti).
 Una riga è *dati* se non è composta solo da celle di intestazione; un valore è *nullo* se vuoto o segnaposto
 (`-`, `n/a`, `?`, …) dopo la normalizzazione.
 
@@ -235,8 +236,8 @@ Le distribuzioni complete (valore per valore) sono in `results/dataset-stats.jso
 
 | | |
 |---|---|
-| Colonne indicizzate | 2.343.639 in **257,4 s (4,3 min)** con 4 thread (+ 35,4 s di merge) |
-| Dimensione dell'indice | **681,3 MB** (token e tipi colonna inclusi) |
+| Colonne indicizzate | 2.343.639 in **261,4 s (4,4 min)** con 4 thread (+ 34,1 s di merge) |
+| Dimensione dell'indice | **676,5 MB** (token e tipi colonna inclusi) |
 | Token distinti \|U\| | 9.164.600 |
 | Elementi nelle posting list | 25.033.251 (lunghezza media 2,73) |
 | Token presenti in una sola colonna | 78,8% |
@@ -272,26 +273,26 @@ Latenze in millisecondi sull'indice completo (JVM calda, 100 query di warm-up; 2
 
 | Implementazione | p50 | p90 | p99 | media |
 |---|---:|---:|---:|---:|
-| **MergeOpt** (`docFreq↑` + pruning `tau > rem`) | **0,81** | **10,69** | 21,31 | **3,39** |
-| **MergeList** (`short[]` + `TopK` primitivo) | 0,86 | 13,54 | 21,87 | 3,96 |
-| Lucene `BooleanQuery` | 1,23 | 13,29 | **20,77** | 4,12 |
-| MergeList (set2count `HashMap`) | 1,07 | 61,17 | 172,41 | 17,53 |
+| **MergeOpt** (`docFreq↑` + pruning `tau > rem`) | **0,64** | **8,86** | 17,96 | **2,70** |
+| **MergeList** (`short[]` + `TopK` primitivo) | 0,65 | 11,14 | **16,27** | 3,20 |
+| Lucene `BooleanQuery` | 0,89 | 11,99 | 17,79 | 3,31 |
+| MergeList (set2count `HashMap`) | 0,74 | 47,80 | 118,20 | 12,84 |
 
-- **`MergeOpt` vs `MergeList` e Lucene**: ordinando le liste per `docFreq` crescente e passando ad `advance()` appena `tau > rem`, `MergeOpt` taglia i postings letti in media del **44,3%** (da **133.855** a **74.594**) e in mediana del **50,6%** (da **5.144** a **2.540**), diventando **più veloce di `LuceneBooleanQuery`** sia in mediana (**0,81 vs 1,23 ms**, -34%) sia in media (**3,39 vs 4,12 ms**, -18%) sia al p90 (**10,69 vs 13,29 ms**, -20%).
-- **Scalabilità in `k`** (mediana / media su 200 query): per `MergeOpt` si passa da `0,27 ms` / `1,76 ms` (`k=1`) a `0,62 ms` / `2,62 ms` (`k=10`) fino a `3,51 ms` / `4,91 ms` (`k=100`, leggermente sotto la media `4,99 ms` di Lucene).
+- **`MergeOpt` vs `MergeList` e Lucene**: ordinando le liste per `docFreq` crescente e passando ad `advance()` appena `tau > rem`, `MergeOpt` taglia i postings letti in media del **44,3%** (da **121.347** a **67.557**), in mediana del **42,2%** (da **2.973** a **1.719**) e al p90 del **51,3%** (da **574.659** a **279.864**), diventando **più veloce di `LuceneBooleanQuery`** sia in mediana (**0,64 vs 0,89 ms**, -29%) sia in media (**2,70 vs 3,31 ms**, -18%) sia al p90 (**8,86 vs 11,99 ms**, -26%).
+- **Scalabilità in `k`** (mediana / media su 200 query): per `MergeOpt` si passa da `0,33 ms` / `1,83 ms` (`k=1`) a `0,56 ms` / `2,15 ms` (`k=10`) fino a `2,82 ms` / `3,93 ms` (`k=100`, sotto i `3,14 ms` / `4,52 ms` di Lucene).
 
 ### Efficacia
 
 | Metrica (top-1 sull'indice `standard`) | Baseline (`DOC_ID`) | Con `--tie-break size` |
 |---|---:|---:|
-| Query con almeno un candidato | 93,45% | 93,45% |
-| Containment \|Q∩X\|/\|Q\| ≥ 50% | 62,75% | 62,75% |
-| Containment = 100% (X contiene tutta Q) | 32,45% | 32,45% |
-| Overlap@1 mediano | 6 (su \|Q\| mediano 9) | 6 (invariato) |
-| Containment@1 mediano | 79% | 79% |
-| **Jaccard@1 mediano / medio** | 28% / 39,3% | **42% / 49,1%** (**+14 pt** mediana) |
-| **Header agreement@1 esatto** | 59,5% | **63,0%** (**+3,5 pt**) |
-| **Header agreement@1 normalizzato** | 66,6% | **70,3%** (**+3,7 pt**) |
+| Query con almeno un candidato | 94,10% | 94,10% |
+| Containment \|Q∩X\|/\|Q\| ≥ 50% | 59,00% | 59,00% |
+| Containment = 100% (X contiene tutta Q) | 28,40% | 28,40% |
+| Overlap@1 mediano | 5 (su \|Q\| mediano 9) | 5 (invariato) |
+| Containment@1 mediano | 70% | 70% |
+| **Jaccard@1 mediano / medio** | 25% / 37,3% | **33% / 45,5%** (**+8 pt** mediana) |
+| **Header agreement@1 esatto** | 60,6% | **64,5%** (**+3,9 pt**) |
+| **Header agreement@1 normalizzato** | 66,8% | **70,1%** (**+3,3 pt**) |
 
 L'overlap misura la joinabilità *sintattica*; l'accordo delle intestazioni (esatto e normalizzato su token) è un indizio indiretto della pertinenza semantica dei risultati.
 
@@ -302,25 +303,27 @@ Per isolare il contributo effettivo di ogni componente architetturale introdotto
 #### 1. Ablation — Efficienza di ricerca
 | Configurazione | p50 (ms) | p90 (ms) | media (ms) | Postings letti (media / p90) | Contributo isolato |
 |---|---:|---:|---:|---:|---|
-| `MergeList-HashMap` | 1,07 | 61,17 | 17,53 | 133.855 / 575.977 | Baseline letterale con boxing `HashMap<Integer,int[]>` |
-| `+ ArrayCounts (short[]) + TopK primitivo + StoredColumns filtrato + post-filter` (`MergeList`) | 0,86 | 13,54 | 3,96 | 133.855 / 575.977 | **4,4× più veloce in media**, **4,5× sul p90**: elimina boxing, `HashSet.contains` e decompressione di `tokens` |
-| `+ docFreq↑ + Pruning (tau > rem) + advance()` (`MergeOpt`) | **0,81** | **10,69** | **3,39** | **74.594 / 291.487** | **-44,3% postings medi**, **-49,4% p90 postings**, **-21% p90 latenza**: evita la scansione dei token Zipf pesanti |
-| *Riferimento:* `LuceneBooleanQuery` | 1,23 | 13,29 | 4,12 | 133.855 / 575.977 | `MergeOpt` supera Lucene su p50, p90 e media |
+| `MergeList-HashMap` | 0,74 | 47,80 | 12,84 | 121.347 / 574.659 | Baseline letterale con boxing `HashMap<Integer,int[]>` |
+| `+ ArrayCounts (short[]) + TopK primitivo + StoredColumns filtrato + post-filter` (`MergeList`) | 0,65 | 11,14 | 3,20 | 121.347 / 574.659 | **4,0× più veloce in media**, **4,3× sul p90**: elimina boxing, `HashSet.contains` e decompressione di `tokens` |
+| `+ docFreq↑ + Pruning (tau > rem) + advance()` (`MergeOpt`) | **0,64** | **8,86** | **2,70** | **67.557 / 279.864** | **-44,3% postings medi**, **-51,3% p90 postings**, **-20,5% p90 latenza**: evita la scansione dei token Zipf pesanti |
+| *Riferimento:* `LuceneBooleanQuery` | 0,89 | 11,99 | 3,31 | 121.347 / 574.659 | `MergeOpt` supera Lucene su p50, p90 e media |
 
 #### 2. Ablation — Efficacia dei join
 | Configurazione | Query con risultati | Overlap@1 mediano | Containment@1 ≥ 50% | Jaccard@1 (mediana / media) | Header Agreement@1 (esatto / norm.) | Contributo isolato |
 |---|---:|---:|---:|---:|---:|---|
-| Base (`standard` + `DOC_ID`) | 93,45% | 6 | 62,75% | 28% / 39,3% | 59,5% / 66,6% | Baseline overlap puro con spareggio arbitrario su `docId` |
-| `+ TieBreaker.SMALLEST_COLUMN` | 93,45% | 6 | 62,75% | **42% / 49,1%** | 63,0% / 70,3% | **+14 pt Jaccard mediana** e **+3,5 pt header agreement** a parità di overlap |
-| `+ --same-type` (`ColumnType`) | 93,45% | 6 | 62,70% | 42% / 49,0% | 63,0% / **70,4%** | Elimina match spuri cross-tipo (`NUMERIC` vs `TEXT`) migliorando l'accordo semantico |
-| `+ --normalizer enhanced` (indice `enhanced`) | **94,65%** | 6 | **62,80%** | 38% / 46,7% | **64,1%** / 68,5% | **+1,2 pt copertura query** (diacritici, migliaia, pixel wiki) e **64,1% header exact** (`-2,5%` token distinti `|U|`) |
+| Base (`standard` + `DOC_ID`) | 94,10% | 5 | 59,00% | 25% / 37,3% | 60,6% / 66,8% | Baseline overlap puro con spareggio arbitrario su `docId` |
+| `+ TieBreaker.SMALLEST_COLUMN` | 94,10% | 5 | 59,00% | **33% / 45,5%** | 64,5% / 70,1% | **+8 pt Jaccard mediana** e **+3,9 pt header agreement** a parità di overlap |
+| `+ --same-type` (`ColumnType`) | 94,10% | 5 | 59,00% | **34%** / 45,5% | **64,7% / 70,3%** | Elimina match spuri cross-tipo (`NUMERIC` vs `TEXT`) migliorando Jaccard e accordo semantico |
+| `+ --normalizer enhanced` (indice `enhanced`)* | **94,65%** | 6 | **62,80%** | 38% / 46,7% | 64,1% / 68,5% | **94,65% copertura query** (diacritici, migliaia, pixel wiki) e `-2,5%` token distinti `\|U\|` |
+
+*\*Misurato sull'indice rigenerato con `--normalizer enhanced` (seed 42, 2.000 query).*
 
 #### 3. Ablation — Indicizzazione (550.271 tabelle)
 | Configurazione | Tempo indicizzazione | Speedup | Dimensione indice | Note |
 |---|---:|---:|---:|---|
 | Bulk `addDocuments` (`--threads 1`, `standard`) | 410,5 s | 1,00× | 690,6 MB | Elimina 550k `delete-by-term` su indice nuovo |
-| `+ ParallelIndexer` (`--threads 4`, `standard` + `--merge`) | **257,4 s** (+35,4 s merge) | **1,59× (-37,3%)** | 681,3 MB | Parallelizza normalizzazione, `ColumnType` e scrittura documenti su 4 worker |
-| `+ --normalizer enhanced` (`--threads 4` + `--merge`) | 289,7 s (+34,4 s merge) | 1,42× | **666,8 MB (-2,1%)** | Normalizzazione NFD/regex più ricca ma dizionario più compatto (8,94M vs 9,16M termini) |
+| `+ ParallelIndexer` (`--threads 4`, `standard` + `--merge`) | **261,4 s** (+34,1 s merge) | **1,57× (-36,3%)** | 676,5 MB | Parallelizza normalizzazione, `ColumnType` e scrittura documenti su 4 worker |
+| `+ --normalizer enhanced` (`--threads 4` + `--merge`) | 289,7 s (+34,4 s merge) | 1,42× | **666,8 MB (-1,4%)** | Normalizzazione NFD/regex più ricca ma dizionario più compatto (8,94M vs 9,16M termini) |
 
 
 ## 🧪 Test e qualità
@@ -369,8 +372,8 @@ Report di copertura: `target/site/jacoco/index.html`.
 
 ## 🎤 Presentazione
 
-[`presentation/Homework5-JoinableTableSearch.pptx`](presentation/Homework5-JoinableTableSearch.pptx) — 22 slide (~20 minuti):
-problema, statistiche del dataset, architettura, MergeList su Lucene, sfide, esperimenti (obiettivi, metriche, risultati), demo live.
+[`presentation/Homework5-JoinableTableSearch.pptx`](presentation/Homework5-JoinableTableSearch.pptx) — 25 slide (~20 minuti):
+problema, statistiche del dataset, architettura, MergeList e MergeOpt su Lucene, sfide, esperimenti (correttezza, efficienza, efficacia, ablation study), demo live.
 È generata dai report in `results/`, quindi si aggiorna rieseguendo gli esperimenti:
 
 ```bash
