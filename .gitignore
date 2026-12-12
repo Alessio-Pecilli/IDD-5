@@ -13,3 +13,4 @@ frontend/dist/
 __pycache__/
 node_modules/
 /local-docs/
+/presentation/
