@@ -132,6 +132,7 @@ export interface ChainStep {
   id: string;
   label: string;
   sublabel?: string;
+  columnMeta?: ColumnMeta;
   request: {
     values?: string[];
     columnId?: string;

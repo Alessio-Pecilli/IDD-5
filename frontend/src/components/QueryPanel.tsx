@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Papa from 'papaparse';
-import { browseColumns, fetchSample } from '../api';
+import { browseColumns, fetchSample, inspectColumn } from '../api';
 import { QUERY_PRESETS, SAMPLE_CSV_CONTENT, SAMPLE_CSV_NAME } from '../presets';
 import type {
   AlgorithmKey,
@@ -82,6 +82,8 @@ export function QueryPanel({
   const [colFilter, setColFilter] = useState('');
   const [colResults, setColResults] = useState<ColumnMeta[]>([]);
   const [loadingCols, setLoadingCols] = useState(false);
+  const [siblingCols, setSiblingCols] = useState<ColumnMeta[]>([]);
+  const [loadingSiblings, setLoadingSiblings] = useState(false);
 
   const [minSize, setMinSize] = useState<number>(numColumns > 1000 ? 5 : 3);
   const [maxSize, setMaxSize] = useState<number>(50);
@@ -94,7 +96,35 @@ export function QueryPanel({
   }, [numColumns]);
 
   useEffect(() => {
+    setColFilter('');
+  }, [selectedColumn?.columnId]);
+
+  useEffect(() => {
+    if (inputMode !== 'column' || !selectedColumn || colFilter.trim() !== '') return;
+    let cancelled = false;
+    setLoadingSiblings(true);
+    inspectColumn(selectedColumn.columnId)
+      .then((detail) => {
+        if (!cancelled) {
+          setSiblingCols(
+            detail.siblingColumns.length > 0 ? detail.siblingColumns : [selectedColumn]
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSiblingCols([selectedColumn]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSiblings(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inputMode, selectedColumn, colFilter]);
+
+  useEffect(() => {
     if (inputMode !== 'column') return;
+    if (selectedColumn && colFilter.trim() === '') return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setLoadingCols(true);
@@ -111,7 +141,7 @@ export function QueryPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [inputMode, colFilter]);
+  }, [inputMode, colFilter, selectedColumn]);
 
   const addFromDraft = () => {
     const added = splitTokens(draft);
@@ -474,8 +504,34 @@ export function QueryPanel({
           </div>
         )}
 
-        {inputMode === 'column' && (
+        {inputMode === 'column' && (() => {
+          const showingSiblings = Boolean(selectedColumn) && colFilter.trim() === '';
+          const displayedCols = showingSiblings ? siblingCols : colResults;
+          const isLoadingList = showingSiblings ? loadingSiblings : loadingCols;
+          return (
           <div className="space-y-2.5">
+            {selectedColumn && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-gray-800">
+                <div className="min-w-0">
+                  <span className="text-gray-500">Colonna query attiva: </span>
+                  <strong className="font-mono text-gray-900">{selectedColumn.displayId}</strong>
+                  {selectedColumn.header ? ` [${selectedColumn.header}]` : ''} ·{' '}
+                  <span className="font-mono">{selectedColumn.columnType}</span> · |Q| ={' '}
+                  <span className="tabular-nums font-mono">{fmtInt(selectedColumn.size)}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectColumn(null);
+                    setColFilter('');
+                  }}
+                  className="shrink-0 text-blue-700 hover:underline"
+                >
+                  Sfoglia indice
+                </button>
+              </div>
+            )}
+
             <input
               type="text"
               value={colFilter}
@@ -485,9 +541,14 @@ export function QueryPanel({
             />
 
             <div className="max-h-52 overflow-y-auto rounded border border-gray-200">
-              {loadingCols ? (
+              {showingSiblings && (
+                <div className="border-b border-gray-200 bg-gray-50 px-3 py-1 text-[11px] font-medium text-gray-600">
+                  Colonne della tabella selezionata ({displayedCols.length}) — clicca una colonna per usarla come query
+                </div>
+              )}
+              {isLoadingList ? (
                 <div className="px-3 py-4 text-center text-xs text-gray-500">Caricamento...</div>
-              ) : colResults.length === 0 ? (
+              ) : displayedCols.length === 0 ? (
                 <div className="px-3 py-4 text-center text-xs text-gray-500">
                   Nessuna colonna trovata.
                 </div>
@@ -502,12 +563,13 @@ export function QueryPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {colResults.map((col) => {
+                    {displayedCols.map((col) => {
                       const isSelected = selectedColumn?.columnId === col.columnId;
                       return (
                         <tr
                           key={col.columnId}
                           onClick={() => {
+                            setColFilter('');
                             onSelectColumn(col);
                             onRun({ columnId: col.columnId });
                           }}
@@ -541,7 +603,8 @@ export function QueryPanel({
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {inputMode === 'sample' && (
           <div className="space-y-3">

@@ -175,6 +175,7 @@ export function App() {
           id: `col-${colId}-${Date.now()}`,
           label: selectedColumn?.displayId ?? colId,
           sublabel: selectedColumn?.header || undefined,
+          columnMeta: selectedColumn ?? undefined,
           request: { columnId: colId },
         }
       : {
@@ -212,6 +213,7 @@ export function App() {
           id: `use-${hit.columnId}-${Date.now()}`,
           label: hit.displayId,
           sublabel: hit.header || undefined,
+          columnMeta: colMeta,
           request: { columnId: hit.columnId },
         },
       }
@@ -229,6 +231,7 @@ export function App() {
           id: `drawer-${col.columnId}-${Date.now()}`,
           label: col.displayId,
           sublabel: col.header || undefined,
+          columnMeta: col,
           request: { columnId: col.columnId },
         },
       }
@@ -241,6 +244,9 @@ export function App() {
     setChain((prev) => prev.slice(0, index + 1));
     if (target.request.columnId) {
       setInputMode('column');
+      if (target.columnMeta) {
+        setSelectedColumn(target.columnMeta);
+      }
       void runRequest(viewMode, { columnId: target.request.columnId });
     } else if (target.request.values) {
       setInputMode('values');
